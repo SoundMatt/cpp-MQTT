@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    name: Build safety artifacts on tag
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out cpp-MQTT
+        uses: actions/checkout@v4
+        with:
+          path: cpp-MQTT
+
+      - name: Check out cpp-FuSa
+        uses: actions/checkout@v4
+        with:
+          repository: SoundMatt/cpp-FuSa
+          path: cpp-FuSa
+
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y cmake ninja-build zip
+
+      - name: Build cpfusa
+        run: |
+          cmake -B cpp-FuSa/build -S cpp-FuSa -DCMAKE_BUILD_TYPE=Release -G Ninja
+          cmake --build cpp-FuSa/build --parallel
+
+      - name: Extract version from tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build cpp-MQTT
+        run: |
+          cmake -B cpp-MQTT/build -S cpp-MQTT \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=17 \
+            -G Ninja
+          cmake --build cpp-MQTT/build --parallel
+
+      - name: Run tests
+        run: ctest --test-dir cpp-MQTT/build --output-on-failure -j1
+
+      - name: Regenerate safety artifacts
+        working-directory: cpp-MQTT
+        run: |
+          ../cpp-FuSa/build/cpfusa init \
+            --name cpp-MQTT \
+            --standard iso26262 \
+            --asil ASIL-B \
+            --project-version ${{ steps.version.outputs.version }} \
+            --force || true
+          ../cpp-FuSa/build/cpfusa check  --dir . || true
+          ../cpp-FuSa/build/cpfusa trace  --dir . || true
+          ../cpp-FuSa/build/cpfusa qualify --dir . || true
+          ../cpp-FuSa/build/cpfusa report --format json --output check-report.json --dir . || true
+          ../cpp-FuSa/build/cpfusa tara   --dir . || true
+          ../cpp-FuSa/build/cpfusa fmea   --dir . || true
+          ../cpp-FuSa/build/cpfusa safety-case --dir . || true
+          ../cpp-FuSa/build/cpfusa badge  --dir . || true
+
+      - name: Package safety artifacts
+        run: |
+          cd cpp-MQTT
+          zip -r ../safety-artifacts-${{ steps.version.outputs.version }}.zip \
+            check-report.json qualify-report.json tara.json tara.md \
+            fmea.json fmea.csv safety-case.json safety-case.md \
+            fusa-badge.svg 2>/dev/null || true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            safety-artifacts-${{ steps.version.outputs.version }}.zip
+          generate_release_notes: true

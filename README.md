@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/SoundMatt/cpp-MQTT/actions/workflows/ci.yml/badge.svg)](https://github.com/SoundMatt/cpp-MQTT/actions/workflows/ci.yml)
 
-A C++ MQTT client library — [RELAY](https://github.com/SoundMatt/RELAY) spec v1.10 conformant.
+A C++ MQTT client library — [RELAY](https://github.com/SoundMatt/RELAY) spec v1.11 conformant.
 
 Implements the MQTT interface contract defined in RELAY §8.4. Feature-equivalent to [go-mqtt](https://github.com/SoundMatt/go-mqtt) and [rust-MQTT](https://github.com/SoundMatt/rust-MQTT).
 
@@ -74,7 +74,7 @@ Requires C++17. Tested with GCC 12, Clang 14, AppleClang, and MSVC (VS 2022).
 
 ## RELAY conformance
 
-cpp-MQTT implements the RELAY spec v1.10 MQTT interface contract (§8.4):
+cpp-MQTT implements the RELAY spec v1.11 MQTT interface contract (§8.4):
 
 - `IClient` — `publish()`, `subscribe()`, `close()`
 - `ISubscription` — `channel()`, `unsubscribe()`, `close()`

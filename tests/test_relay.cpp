@@ -177,8 +177,8 @@ TEST_CASE("with_topic option", "[relay][REQ-RELAY-056]") {
 
 // ── kSpecVersion ─────────────────────────────────────────────────────────────
 
-TEST_CASE("kSpecVersion is 1.10", "[relay][REQ-RELAY-020]") {
-    CHECK(std::string(kSpecVersion) == "1.10");
+TEST_CASE("kSpecVersion is 1.11", "[relay][REQ-RELAY-020]") {
+    CHECK(std::string(kSpecVersion) == "1.11");
 }
 
 // ── Interface type existence ── REQ-RELAY-013 REQ-RELAY-014 ──────────────────

@@ -5,7 +5,7 @@ Local path: `/Users/matt/Documents/Coding/SoundMatt/cpp-MQTT`
 
 ## Project overview
 
-C++ MQTT client library, RELAY spec v1.10 conformant. Feature-equivalent to go-mqtt.
+C++ MQTT client library, RELAY spec v1.11 conformant. Feature-equivalent to go-mqtt.
 
 | Path | What it is |
 |---|---|

@@ -2,7 +2,7 @@
   {
     "id": "REQ-MQTT-001",
     "title": "Spec version constant",
-    "text": "The system shall export kSpecVersion = \"1.10\" matching the RELAY spec version.",
+    "text": "The system shall export kSpecVersion = \"1.11\" matching the RELAY spec version.",
     "category": "functional",
     "criticality": "medium",
     "standard": [
@@ -693,7 +693,7 @@
     "category": "functional",
     "criticality": "medium",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   },
   {
@@ -703,7 +703,7 @@
     "category": "functional",
     "criticality": "medium",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   },
   {
@@ -713,7 +713,7 @@
     "category": "functional",
     "criticality": "medium",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   },
   {
@@ -723,7 +723,7 @@
     "category": "functional",
     "criticality": "medium",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   },
   {
@@ -733,7 +733,7 @@
     "category": "functional",
     "criticality": "high",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   },
   {
@@ -743,7 +743,7 @@
     "category": "functional",
     "criticality": "medium",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   },
   {
@@ -753,7 +753,7 @@
     "category": "functional",
     "criticality": "medium",
     "standard": [
-      "RELAY-1.10"
+      "RELAY-1.11"
     ]
   }
 ]

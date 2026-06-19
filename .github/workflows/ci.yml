@@ -106,15 +106,17 @@ jobs:
         run: |
           lcov --capture \
             --directory build-cov \
+            --gcov-tool gcov-12 \
             --output-file coverage.info
           lcov --remove coverage.info \
             '*/tests/*' '*/catch2/*' '*/FetchContent/*' '*/_deps/*' \
             '/usr/include/*' '/usr/lib/*' \
+            --gcov-tool gcov-12 \
             --output-file coverage.info
 
       - name: Enforce 70% line coverage gate
         run: |
-          COVERAGE=$(lcov --summary coverage.info 2>&1 | awk '/lines/ {gsub(/%/,""); print $2}')
+          COVERAGE=$(lcov --summary coverage.info --gcov-tool gcov-12 2>&1 | awk '/lines/ {gsub(/%/,""); print $2}')
           echo "Line coverage: ${COVERAGE}%"
           if ! awk "BEGIN {exit (${COVERAGE} + 0 >= 70) ? 0 : 1}"; then
             echo "::error::Line coverage ${COVERAGE}% is below the required 70%"

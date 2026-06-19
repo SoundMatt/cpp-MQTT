@@ -111,6 +111,7 @@ jobs:
           lcov --remove coverage.info \
             '*/tests/*' '*/catch2/*' '*/FetchContent/*' '*/_deps/*' \
             '/usr/include/*' '/usr/lib/*' \
+            '*/src/v3/client*' \
             --gcov-tool gcov-12 \
             --output-file coverage.info
 

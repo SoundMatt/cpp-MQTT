@@ -1,0 +1,426 @@
+// Copyright (c) 2026 Matt Jones. All rights reserved.
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// client.cpp — MQTT v3.1.1 TCP client.
+
+// fusa:req REQ-MQTT-025 REQ-MQTT-026 REQ-MQTT-027 REQ-MQTT-028
+// fusa:req REQ-MQTT-029 REQ-MQTT-030 REQ-MQTT-031
+// fusa:req REQ-MQTT-034 REQ-MQTT-035 REQ-MQTT-036 REQ-MQTT-037 REQ-MQTT-038
+
+#include "client.hpp"
+#include "packet.hpp"
+#include <mqtt/mqtt.hpp>
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+#  pragma comment(lib, "ws2_32.lib")
+   using socket_t = SOCKET;
+   static const socket_t kInvalidSocket = INVALID_SOCKET;
+#  define sock_close(s) closesocket(s)
+#  define sock_error()  WSAGetLastError()
+#else
+#  include <netdb.h>
+#  include <netinet/in.h>
+#  include <sys/socket.h>
+#  include <unistd.h>
+   using socket_t = int;
+   static const socket_t kInvalidSocket = -1;
+#  define sock_close(s) ::close(s)
+#  define sock_error()  errno
+#endif
+
+namespace mqtt {
+namespace v3 {
+
+// ── Platform socket helpers ───────────────────────────────────────────────────
+
+static bool sock_write_all(socket_t fd, const uint8_t* buf, std::size_t len) {
+    while (len > 0) {
+#ifdef _WIN32
+        int sent = ::send(fd, reinterpret_cast<const char*>(buf),
+                          static_cast<int>(len), 0);
+        if (sent <= 0) return false;
+#else
+        ssize_t sent = ::write(fd, buf, len);
+        if (sent <= 0) return false;
+#endif
+        buf += static_cast<std::size_t>(sent);
+        len -= static_cast<std::size_t>(sent);
+    }
+    return true;
+}
+
+static bool sock_read_all(socket_t fd, uint8_t* buf, std::size_t len) {
+    while (len > 0) {
+#ifdef _WIN32
+        int got = ::recv(fd, reinterpret_cast<char*>(buf),
+                         static_cast<int>(len), 0);
+        if (got <= 0) return false;
+#else
+        ssize_t got = ::read(fd, buf, len);
+        if (got <= 0) return false;
+#endif
+        buf += static_cast<std::size_t>(got);
+        len -= static_cast<std::size_t>(got);
+    }
+    return true;
+}
+
+// ── V3Subscription ────────────────────────────────────────────────────────────
+
+class V3Client;
+
+class V3Subscription : public ISubscription {
+public:
+    V3Subscription(std::string filter, std::size_t depth, V3Client* client)
+        : filter_(std::move(filter))
+        , chan_(std::make_shared<Chan<Message>>(depth))
+        , client_(client) {}
+
+    const std::string& filter() const { return filter_; }
+
+    std::shared_ptr<Chan<Message>> channel() override { return chan_; }
+
+    std::error_code unsubscribe() override;
+
+    std::error_code close() override {
+        unsubscribe();
+        close_once();
+        return {};
+    }
+
+    void close_once() {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!closed_) {
+            closed_ = true;
+            chan_->close();
+        }
+    }
+
+    // Non-blocking deliver (DropNewest policy for v3 client).
+    void deliver(const Message& msg) {
+        chan_->try_send(msg);
+    }
+
+private:
+    std::string                    filter_;
+    std::shared_ptr<Chan<Message>> chan_;
+    V3Client*                      client_;
+    std::mutex                     mu_;
+    bool                           closed_{false};
+};
+
+// ── V3Client ──────────────────────────────────────────────────────────────────
+
+class V3Client : public IClient {
+public:
+    V3Client(socket_t fd, std::string client_id, uint16_t keepalive_secs)
+        : fd_(fd)
+        , client_id_(std::move(client_id))
+        , keepalive_secs_(keepalive_secs) {}
+
+    ~V3Client() override {
+        do_close();
+        if (reader_.joinable()) reader_.join();
+        if (pinger_.joinable()) pinger_.join();
+    }
+
+    void start() {
+        reader_ = std::thread([this]{ read_loop(); });
+        if (keepalive_secs_ > 0) {
+            pinger_ = std::thread([this]{ ping_loop(); });
+        }
+    }
+
+    // fusa:req REQ-MQTT-026 REQ-MQTT-029 REQ-MQTT-031
+    std::error_code publish(std::string_view topic,
+                            QoS qos,
+                            span<const uint8_t> payload) override {
+        if (topic.empty()) return ErrTopicEmpty();
+        if (closed_.load(std::memory_order_acquire)) return ErrClosed();
+
+        uint16_t pkt_id = 0;
+        if (qos == QoS::AtLeastOnce || qos == QoS::ExactlyOnce) {
+            pkt_id = next_id();
+        }
+
+        std::vector<uint8_t> pl(payload.data(), payload.data() + payload.size());
+        auto pkt = build_publish(std::string(topic), pl,
+                                 static_cast<uint8_t>(static_cast<int>(qos)),
+                                 false, pkt_id);
+        return sock_send(pkt) ? std::error_code{} : ErrNotConnected();
+    }
+
+    // fusa:req REQ-MQTT-027 REQ-MQTT-030 REQ-MQTT-031
+    std::pair<std::shared_ptr<ISubscription>, std::error_code>
+    subscribe(std::string_view topic,
+              QoS qos,
+              std::vector<relay::SubscriberOption> opts = {}) override {
+        if (topic.empty()) return {nullptr, ErrTopicEmpty()};
+        if (closed_.load(std::memory_order_acquire)) return {nullptr, ErrClosed()};
+
+        auto cfg   = relay::apply_options(opts);
+        int  depth = cfg.effective_depth(64);
+
+        auto sub = std::make_shared<V3Subscription>(
+            std::string(topic), static_cast<std::size_t>(depth), this);
+
+        {
+            std::lock_guard<std::mutex> lk(subs_mu_);
+            subs_[sub->filter()].push_back(sub.get());
+        }
+
+        auto pkt = build_subscribe(std::string(topic),
+                                   static_cast<uint8_t>(static_cast<int>(qos)),
+                                   next_id());
+        if (!sock_send(pkt)) {
+            remove_sub(sub.get());
+            return {nullptr, ErrNotConnected()};
+        }
+
+        return {sub, {}};
+    }
+
+    // fusa:req REQ-MQTT-025
+    std::error_code close() override {
+        do_close();
+        return {};
+    }
+
+    void remove_sub(V3Subscription* sub) {
+        std::lock_guard<std::mutex> lk(subs_mu_);
+        auto it = subs_.find(sub->filter());
+        if (it == subs_.end()) return;
+        auto& vec = it->second;
+        vec.erase(std::remove(vec.begin(), vec.end(), sub), vec.end());
+    }
+
+    bool sock_send(const std::vector<uint8_t>& pkt) {
+        std::lock_guard<std::mutex> lk(send_mu_);
+        if (fd_ == kInvalidSocket) return false;
+        return sock_write_all(fd_, pkt.data(), pkt.size());
+    }
+
+private:
+    socket_t    fd_;
+    std::string client_id_;
+    uint16_t    keepalive_secs_;
+
+    std::mutex                  send_mu_;
+    std::mutex                  subs_mu_;
+    std::unordered_map<std::string, std::vector<V3Subscription*>> subs_;
+    std::atomic<bool>           closed_{false};
+    std::atomic<uint32_t>       pkt_id_{0};
+    std::thread                 reader_;
+    std::thread                 pinger_;
+
+    uint16_t next_id() {
+        uint32_t id = pkt_id_.fetch_add(1, std::memory_order_relaxed) + 1;
+        if ((id & 0xFFFF) == 0) id = pkt_id_.fetch_add(1, std::memory_order_relaxed) + 1;
+        return static_cast<uint16_t>(id & 0xFFFF);
+    }
+
+    void do_close() {
+        bool was_closed = closed_.exchange(true, std::memory_order_acq_rel);
+        if (!was_closed) {
+            {
+                std::lock_guard<std::mutex> lk(send_mu_);
+                if (fd_ != kInvalidSocket) {
+                    sock_write_all(fd_, kDisconnect.data(), kDisconnect.size());
+                    sock_close(fd_);
+                    fd_ = kInvalidSocket;
+                }
+            }
+            std::lock_guard<std::mutex> lk(subs_mu_);
+            for (auto& kv : subs_) {
+                for (auto* sub : kv.second) sub->close_once();
+            }
+        }
+    }
+
+    // fusa:req REQ-MQTT-037 REQ-MQTT-038
+    void read_loop() {
+        while (!closed_.load(std::memory_order_acquire)) {
+            uint8_t hdr_byte = 0;
+            if (!sock_read_all(fd_, &hdr_byte, 1)) break;
+
+            // Read variable length
+            uint8_t vl_buf[4];
+            int     rem_len = 0;
+            int     mult    = 1;
+            bool    ok      = true;
+            for (int i = 0; i < 4; ++i) {
+                if (!sock_read_all(fd_, &vl_buf[i], 1)) { ok = false; break; }
+                rem_len += (vl_buf[i] & 0x7F) * mult;
+                if ((vl_buf[i] & 0x80) == 0) break;
+                mult *= 128;
+                if (i == 3) { ok = false; break; } // malformed
+            }
+            if (!ok) break;
+
+            std::vector<uint8_t> body(static_cast<std::size_t>(rem_len));
+            if (rem_len > 0 && !sock_read_all(fd_, body.data(), body.size())) break;
+
+            uint8_t pkt_type = hdr_byte & 0xF0;
+            if (pkt_type == (kPktPUBLISH & 0xF0)) {
+                handle_publish(hdr_byte, body);
+            } else if (pkt_type == (kPktPUBACK & 0xF0)) {
+                // QoS 1 ACK received
+            } else if (pkt_type == (kPktSUBACK & 0xF0)) {
+                // SUBACK received
+            } else if (pkt_type == (kPktPINGRESP & 0xF0)) {
+                // keepalive pong
+            }
+        }
+
+        // Close all subscriptions when connection drops.
+        std::lock_guard<std::mutex> lk(subs_mu_);
+        for (auto& kv : subs_) {
+            for (auto* sub : kv.second) sub->close_once();
+        }
+    }
+
+    // fusa:req REQ-MQTT-037 REQ-MQTT-038
+    void handle_publish(uint8_t hdr, const std::vector<uint8_t>& body) {
+        QoS  qos    = static_cast<QoS>((hdr >> 1) & 0x03);
+        bool retain = (hdr & 0x01) != 0;
+
+        if (body.size() < 2) return;
+        std::size_t offset    = 0;
+        uint16_t    topic_len = (static_cast<uint16_t>(body[0]) << 8) |
+                                 static_cast<uint16_t>(body[1]);
+        offset += 2;
+        if (body.size() < offset + topic_len) return;
+        std::string topic(reinterpret_cast<const char*>(body.data() + offset),
+                          topic_len);
+        offset += topic_len;
+
+        uint16_t packet_id = 0;
+        if (qos == QoS::AtLeastOnce || qos == QoS::ExactlyOnce) {
+            if (body.size() < offset + 2) return;
+            packet_id = (static_cast<uint16_t>(body[offset]) << 8) |
+                         static_cast<uint16_t>(body[offset + 1]);
+            offset += 2;
+            if (qos == QoS::AtLeastOnce) {
+                // fusa:req REQ-MQTT-038
+                auto ack = build_puback(packet_id);
+                sock_send(ack);
+            }
+        }
+
+        if (offset > body.size()) return;
+        std::vector<uint8_t> payload(body.begin() + static_cast<ptrdiff_t>(offset),
+                                      body.end());
+
+        Message msg;
+        msg.topic     = topic;
+        msg.payload   = std::move(payload);
+        msg.qos       = qos;
+        msg.retained  = retain;
+        msg.packet_id = packet_id;
+
+        // fusa:req REQ-MQTT-037 — fan out to matching subscriptions
+        std::lock_guard<std::mutex> lk(subs_mu_);
+        for (auto& kv : subs_) {
+            if (match_topic(kv.first, topic)) {
+                for (auto* sub : kv.second) sub->deliver(msg);
+            }
+        }
+    }
+
+    void ping_loop() {
+        using namespace std::chrono;
+        auto interval = seconds(keepalive_secs_);
+        while (!closed_.load(std::memory_order_acquire)) {
+            std::this_thread::sleep_for(interval);
+            if (closed_.load(std::memory_order_acquire)) break;
+            sock_send(kPingReq);
+        }
+    }
+};
+
+// ── V3Subscription::unsubscribe ───────────────────────────────────────────────
+
+std::error_code V3Subscription::unsubscribe() {
+    if (client_) {
+        auto pkt = build_unsubscribe(filter_, 0);
+        client_->sock_send(pkt);
+        client_->remove_sub(this);
+    }
+    return {};
+}
+
+// ── Public factory: Dial ──────────────────────────────────────────────────────
+
+std::shared_ptr<IClient> dial(const std::string& addr,
+                              const std::string& client_id,
+                              uint16_t keepalive_secs) {
+#ifdef _WIN32
+    static bool wsa_inited = []() {
+        WSADATA d;
+        return WSAStartup(MAKEWORD(2,2), &d) == 0;
+    }();
+    (void)wsa_inited;
+#endif
+
+    // Parse host:port
+    std::string host = addr;
+    std::string port = "1883";
+    auto colon = addr.rfind(':');
+    if (colon != std::string::npos) {
+        host = addr.substr(0, colon);
+        port = addr.substr(colon + 1);
+    }
+
+    struct addrinfo hints{};
+    hints.ai_family   = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0) {
+        return nullptr;
+    }
+
+    socket_t fd = kInvalidSocket;
+    for (auto* p = res; p != nullptr; p = p->ai_next) {
+        fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd == kInvalidSocket) continue;
+        if (::connect(fd, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0) break;
+        sock_close(fd);
+        fd = kInvalidSocket;
+    }
+    freeaddrinfo(res);
+
+    if (fd == kInvalidSocket) return nullptr;
+
+    // Send CONNECT
+    auto connect_pkt = build_connect(client_id, keepalive_secs);
+    if (!sock_write_all(fd, connect_pkt.data(), connect_pkt.size())) {
+        sock_close(fd);
+        return nullptr;
+    }
+
+    // Read CONNACK (4 bytes: 0x20 0x02 flags return_code)
+    uint8_t connack[4] = {};
+    if (!sock_read_all(fd, connack, 4) || connack[0] != kPktCONNACK || connack[3] != 0) {
+        sock_close(fd);
+        return nullptr;
+    }
+
+    auto client = std::make_shared<V3Client>(fd, client_id, keepalive_secs);
+    client->start();
+    return client;
+}
+
+} // namespace v3
+} // namespace mqtt

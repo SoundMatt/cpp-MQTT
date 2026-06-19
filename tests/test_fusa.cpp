@@ -35,7 +35,7 @@ TEST_CASE("close twice is safe (no error)", "[fusa][REQ-MQTT-025]") {
 
 // ── Concurrent publish ── REQ-MQTT-029 ───────────────────────────────────────
 
-TEST_CASE("concurrent publish from 4 threads — no race", "[fusa][REQ-MQTT-029]") {
+TEST_CASE("concurrent publish from 4 threads - no race", "[fusa][REQ-MQTT-029]") {
     auto broker  = new_broker();
     auto pub     = broker->dial();
     auto sub_c   = broker->dial();

@@ -29,7 +29,7 @@ This document is normatively required by:
 
 cpp-MQTT is a C++17 MQTT publish/subscribe client library that:
 
-1. Implements the **RELAY spec v1.10 §8.4** MQTT interface contract
+1. Implements the **RELAY spec v1.11 §8.4** MQTT interface contract
    (`IClient`, `ISubscription`, `match_topic`, `adapt()`)
 2. Provides an **in-process mock broker** (`mqtt::mock`) for unit testing
 3. Implements an **MQTT v3.1.1 TCP client** (`mqtt::v3::V3Client`)
@@ -228,7 +228,7 @@ or hard-real-time applications, a deterministic locking primitive (e.g., POSIX
 | DO-178C | Software Considerations in Airborne Systems and Equipment Certification |
 | MQTT v3.1.1 | OASIS MQTT Version 3.1.1 (OASIS Standard, October 2014) |
 | ISO/SAE 21434:2021 | Road vehicles — Cybersecurity engineering |
-| RELAY spec v1.10 | SoundMatt RELAY inter-protocol message specification |
+| RELAY spec v1.11 | SoundMatt RELAY inter-protocol message specification |
 
 ---
 

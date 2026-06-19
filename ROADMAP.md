@@ -6,7 +6,7 @@ cpp-MQTT is a modern C++ MQTT client library built for safety-critical vehicle-s
 
 Focused on:
 - Clean, swappable transport interface (mock → v3 → v5)
-- RELAY spec v1.10 conformance — plug-in replacement for go-mqtt and rust-MQTT
+- RELAY spec v1.11 conformance — plug-in replacement for go-mqtt and rust-MQTT
 - Safety-oriented development (cpp-FuSa, ASIL-B / SIL-2)
 - Zero mandatory external dependencies (Catch2 is test-only)
 - C++17 minimum, C++20 optional enhancements

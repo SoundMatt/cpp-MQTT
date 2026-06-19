@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // mqtt.hpp — MQTT-specific types, interfaces, and helpers.
-// RELAY spec v1.10 compliant.
+// RELAY spec v1.11 compliant.
 
 #pragma once
 

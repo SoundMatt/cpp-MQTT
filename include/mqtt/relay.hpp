@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // relay.hpp — RELAY spec types shared across all protocol implementations.
-// Mirrors the RELAY Go package spec v1.10.
+// Mirrors the RELAY Go package spec v1.11.
 
 #pragma once
 
@@ -24,7 +24,7 @@ namespace relay {
 // ── Spec version ─────────────────────────────────────────────────────────────
 
 // fusa:req REQ-MQTT-001
-inline constexpr const char* kSpecVersion = "1.10";
+inline constexpr const char* kSpecVersion = "1.11";
 
 // ── Protocol ─────────────────────────────────────────────────────────────────
 

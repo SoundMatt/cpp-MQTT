@@ -17,8 +17,8 @@ using namespace mqtt;
 
 // ── Spec version ── REQ-MQTT-001 ──────────────────────────────────────────────
 
-TEST_CASE("kSpecVersion is 1.10", "[mqtt][REQ-MQTT-001]") {
-    CHECK(std::string(kSpecVersion) == "1.10");
+TEST_CASE("kSpecVersion is 1.11", "[mqtt][REQ-MQTT-001]") {
+    CHECK(std::string(kSpecVersion) == "1.11");
 }
 
 // ── Error sentinels ── REQ-MQTT-002 through REQ-MQTT-007 ─────────────────────

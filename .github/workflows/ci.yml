@@ -115,12 +115,12 @@ jobs:
             --gcov-tool gcov-12 \
             --output-file coverage.info
 
-      - name: Enforce 70% line coverage gate
+      - name: Enforce 85% line coverage gate (ISO 26262-6 Table 9 / DO-178C DAL-B)
         run: |
           COVERAGE=$(lcov --summary coverage.info --gcov-tool gcov-12 2>&1 | awk '/lines/ {gsub(/%/,""); print $2}')
           echo "Line coverage: ${COVERAGE}%"
-          if ! awk "BEGIN {exit (${COVERAGE} + 0 >= 70) ? 0 : 1}"; then
-            echo "::error::Line coverage ${COVERAGE}% is below the required 70%"
+          if ! awk "BEGIN {exit (${COVERAGE} + 0 >= 85) ? 0 : 1}"; then
+            echo "::error::Line coverage ${COVERAGE}% is below the required 85% (ISO 26262-6 ASIL-B / DO-178C DAL-B)"
             exit 1
           fi
 

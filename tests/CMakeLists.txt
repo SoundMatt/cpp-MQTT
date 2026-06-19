@@ -3,6 +3,7 @@ add_executable(cppmqtt_tests
     test_mqtt.cpp
     test_mock.cpp
     test_fusa.cpp
+    test_cyber.cpp
     test_v3.cpp
 )
 

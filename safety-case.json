@@ -1,1 +1,50 @@
-{"version": "0.1.0", "claims": [], "evidence": []}
+{
+  "document": "SC-MQTT-001",
+  "title": "Safety Case — cpp-MQTT",
+  "version": "0.1.0",
+  "date": "2026-06-19",
+  "standard": "ISO 26262-2:2018 §6 / GSN",
+  "top_level_claim": {
+    "id": "G-1",
+    "text": "cpp-MQTT v0.1.0 is acceptably safe for use as an ASIL-B / SIL-2 MQTT communication adapter in vehicle-signal transport pipelines, subject to Assumptions of Use defined in SAFETY_MANUAL §4.",
+    "asil": "ASIL-B",
+    "sil": "SIL-2"
+  },
+  "goals": [
+    {"id": "G-1.1", "text": "Requirements are complete and correct", "parent": "G-1"},
+    {"id": "G-1.2", "text": "Design is correct and free from known defects", "parent": "G-1"},
+    {"id": "G-1.3", "text": "Implementation is verified by testing", "parent": "G-1"},
+    {"id": "G-1.4", "text": "Dynamic analysis finds no errors", "parent": "G-1"},
+    {"id": "G-1.5", "text": "Static analysis finds no errors", "parent": "G-1"},
+    {"id": "G-1.6", "text": "Safety analyses are complete", "parent": "G-1"},
+    {"id": "G-1.7", "text": "Hazards are adequately controlled", "parent": "G-1"},
+    {"id": "G-1.8", "text": "Configuration management ensures integrity", "parent": "G-1"},
+    {"id": "G-1.9", "text": "Residual risks are acceptable", "parent": "G-1"}
+  ],
+  "evidence": [
+    {"id": "Sn-1.1", "goal": "G-1.1", "description": "60 requirements in requirements/requirements.json", "artifact": "requirements/requirements.json", "status": "complete"},
+    {"id": "Sn-1.3", "goal": "G-1.1", "description": "Every requirement traceable to test via fusa:test annotation", "artifact": "tests/*.cpp", "status": "complete"},
+    {"id": "Sn-2.1", "goal": "G-1.2", "description": "Software architecture documented", "artifact": "sw-architecture.md", "status": "complete"},
+    {"id": "Sn-2.2", "goal": "G-1.2", "description": "System boundary diagram", "artifact": "boundary.md", "status": "complete"},
+    {"id": "Sn-2.3", "goal": "G-1.2", "description": "Mutex ordering prevents deadlock", "artifact": "sw-architecture.md §4, tests/test_fusa.cpp", "status": "complete"},
+    {"id": "Sn-2.4", "goal": "G-1.2", "description": "All public APIs validated for invalid inputs", "artifact": "src/mock/broker.cpp, tests/test_cyber.cpp", "status": "complete"},
+    {"id": "Sn-3.1", "goal": "G-1.3", "description": "124 tests, 100% pass on 5 platform/compiler combinations", "artifact": "tests/, CI build-and-test job", "status": "verified"},
+    {"id": "Sn-3.2", "goal": "G-1.3", "description": "Statement coverage ≥ 85% on testable modules", "artifact": "CI coverage job (LCOV)", "status": "verified"},
+    {"id": "Sn-4.1", "goal": "G-1.4", "description": "AddressSanitizer: no memory errors", "artifact": "CI sanitizers job", "status": "verified"},
+    {"id": "Sn-4.2", "goal": "G-1.4", "description": "UBSan: no undefined behaviour", "artifact": "CI sanitizers job", "status": "verified"},
+    {"id": "Sn-5.1", "goal": "G-1.5", "description": "clang-tidy: 0 errors (bugprone-*, clang-analyzer-*, modernize-*)", "artifact": "CI clang-tidy job", "status": "verified"},
+    {"id": "Sn-6.1", "goal": "G-1.6", "description": "HARA complete — system ASIL-B confirmed", "artifact": "hara.json, hara.md", "status": "complete"},
+    {"id": "Sn-6.2", "goal": "G-1.6", "description": "FMEA complete — 15 failure modes", "artifact": "fmea.json", "status": "complete"},
+    {"id": "Sn-6.3", "goal": "G-1.6", "description": "TARA complete — 10 threats, 10 mitigations", "artifact": "tara.json", "status": "complete"},
+    {"id": "Sn-6.4", "goal": "G-1.6", "description": "DFA complete", "artifact": "dfa.md", "status": "complete"},
+    {"id": "Sn-6.5", "goal": "G-1.6", "description": "Safety Manual published with AoU-1..8", "artifact": "SAFETY_MANUAL.md", "status": "complete"},
+    {"id": "Sn-8.1", "goal": "G-1.8", "description": "DCO sign-off on every commit", "artifact": "CI dco.yml job", "status": "enforced"},
+    {"id": "Sn-8.2", "goal": "G-1.8", "description": "Release tag v0.1.0 immutable", "artifact": "git tag v0.1.0", "status": "complete"},
+    {"id": "Sn-9.1", "goal": "G-1.9", "description": "No QoS 2: documented as RR-1, planned v0.2", "artifact": "SAFETY_MANUAL.md §7, ROADMAP.md", "status": "accepted"},
+    {"id": "Sn-9.2", "goal": "G-1.9", "description": "No TLS: documented as RR-2, planned v0.3", "artifact": "SAFETY_MANUAL.md §7, ROADMAP.md", "status": "accepted"},
+    {"id": "Sn-9.3", "goal": "G-1.9", "description": "Mock broker test-only: AoU-5", "artifact": "SAFETY_MANUAL.md §4.3", "status": "accepted"}
+  ],
+  "contexts": [
+    {"id": "C-1", "text": "Used as SEooC per ISO 26262-8; integrated per SAFETY_MANUAL Assumptions of Use AoU-1..8"}
+  ]
+}

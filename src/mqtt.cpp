@@ -17,6 +17,7 @@
 // fusa:req REQ-MQTT-011 REQ-MQTT-012 REQ-MQTT-013 REQ-MQTT-014 REQ-MQTT-015
 // fusa:req REQ-MQTT-016 REQ-MQTT-017 REQ-MQTT-018 REQ-MQTT-021
 // fusa:req REQ-MQTT-039 REQ-MQTT-040 REQ-MQTT-041 REQ-MQTT-042 REQ-MQTT-043 REQ-MQTT-044
+// fusa:req REQ-MQTT-045 REQ-MQTT-048 REQ-MQTT-049 REQ-MQTT-051 REQ-MQTT-057
 
 namespace mqtt {
 
@@ -76,13 +77,14 @@ relay::Message Message::to_message() const {
     return to_relay_message(*this);
 }
 
-// fusa:req REQ-MQTT-012
+// fusa:req REQ-MQTT-012 REQ-MQTT-057
 relay::Message to_relay_message(const Message& m) {
     relay::Message rm;
     rm.protocol  = relay::Protocol::MQTT;
     rm.id        = m.topic;
     rm.payload   = m.payload;
     rm.timestamp = std::chrono::system_clock::now();
+    // REQ-MQTT-057: always overwrite reserved keys regardless of prior meta content
     rm.meta["mqtt.qos"]      = std::to_string(static_cast<int>(m.qos));
     rm.meta["mqtt.retained"] = m.retained ? "true" : "false";
     return rm;

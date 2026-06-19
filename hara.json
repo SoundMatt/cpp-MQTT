@@ -1,0 +1,175 @@
+{
+  "document": "HARA-MQTT-001",
+  "title": "Hazard Analysis and Risk Assessment — cpp-MQTT",
+  "standard": "ISO 26262-3:2018",
+  "version": "0.1.0",
+  "date": "2026-06-19",
+  "author": "Matt Jones",
+  "asil_table": {
+    "note": "ASIL per ISO 26262-3 Table 4: S × E × C → ASIL",
+    "severity": {"S0": "No injuries", "S1": "Light/moderate injuries", "S2": "Severe/life-threatening injuries (survival probable)", "S3": "Life-threatening injuries (survival uncertain) / fatal"},
+    "exposure": {"E0": "Incredibly unlikely", "E1": "Very low probability", "E2": "Low probability", "E3": "Medium probability", "E4": "High probability (occurs in most driving situations)"},
+    "controllability": {"C0": "Controllable in general", "C1": "Simply controllable", "C2": "Normally controllable", "C3": "Difficult to control or uncontrollable"}
+  },
+  "operational_situations": [
+    {"id": "OS-1", "description": "Vehicle travelling at highway speed (>100 km/h); safety-critical sensor data transmitted over MQTT"},
+    {"id": "OS-2", "description": "Vehicle in urban stop-and-go traffic; ADAS functions consuming MQTT telemetry"},
+    {"id": "OS-3", "description": "Vehicle stationary; diagnostic or configuration data transmitted over MQTT"},
+    {"id": "OS-4", "description": "Vehicle software update in progress; firmware chunks transmitted via MQTT payload"}
+  ],
+  "hazards": [
+    {
+      "id": "H-1",
+      "description": "Loss of MQTT message delivery — safety-critical signal not received by consumer",
+      "affected_function": "IClient::publish / mock broker route / v3 client transmit"
+    },
+    {
+      "id": "H-2",
+      "description": "Corrupt MQTT message payload — consumer receives incorrect sensor or command value",
+      "affected_function": "Message payload serialisation / v3 packet decode"
+    },
+    {
+      "id": "H-3",
+      "description": "Deadlock in MQTT client — vehicle signal pipeline stalls indefinitely",
+      "affected_function": "Internal mutex operations in publish / subscribe / close"
+    },
+    {
+      "id": "H-4",
+      "description": "Unbounded memory growth — MQTT channel buffer exhausts heap",
+      "affected_function": "Chan<T> back-pressure with Block policy under sustained overload"
+    },
+    {
+      "id": "H-5",
+      "description": "Denial-of-service via oversized payload — MQTT client crashes or freezes",
+      "affected_function": "publish() payload validation"
+    },
+    {
+      "id": "H-6",
+      "description": "Topic injection — attacker publishes to $SYS or internal control topics",
+      "affected_function": "match_topic wildcard routing / publish topic validation"
+    }
+  ],
+  "hazardous_events": [
+    {
+      "id": "HE-1",
+      "hazard": "H-1",
+      "situation": "OS-1",
+      "description": "Loss of safety-critical sensor signal at highway speed",
+      "severity": "S3",
+      "exposure": "E4",
+      "controllability": "C2",
+      "asil": "ASIL-B",
+      "safety_goal": "SG-1"
+    },
+    {
+      "id": "HE-2",
+      "hazard": "H-1",
+      "situation": "OS-2",
+      "description": "Loss of ADAS telemetry in urban traffic",
+      "severity": "S2",
+      "exposure": "E4",
+      "controllability": "C2",
+      "asil": "ASIL-A",
+      "safety_goal": "SG-1"
+    },
+    {
+      "id": "HE-3",
+      "hazard": "H-2",
+      "situation": "OS-1",
+      "description": "Corrupted speed/steering data delivered to consumer at highway speed",
+      "severity": "S3",
+      "exposure": "E3",
+      "controllability": "C2",
+      "asil": "ASIL-B",
+      "safety_goal": "SG-2"
+    },
+    {
+      "id": "HE-4",
+      "hazard": "H-3",
+      "situation": "OS-1",
+      "description": "MQTT pipeline deadlock stalls vehicle control signal flow",
+      "severity": "S2",
+      "exposure": "E3",
+      "controllability": "C2",
+      "asil": "ASIL-A",
+      "safety_goal": "SG-3"
+    },
+    {
+      "id": "HE-5",
+      "hazard": "H-4",
+      "situation": "OS-1",
+      "description": "Memory exhaustion causes ECU reset during driving",
+      "severity": "S2",
+      "exposure": "E2",
+      "controllability": "C2",
+      "asil": "QM",
+      "safety_goal": "SG-4"
+    },
+    {
+      "id": "HE-6",
+      "hazard": "H-5",
+      "situation": "OS-4",
+      "description": "Oversized payload crashes MQTT client during OTA update",
+      "severity": "S1",
+      "exposure": "E1",
+      "controllability": "C2",
+      "asil": "QM",
+      "safety_goal": "SG-5"
+    },
+    {
+      "id": "HE-7",
+      "hazard": "H-6",
+      "situation": "OS-2",
+      "description": "Attacker injects message on $SYS topic bypassing wildcard filter",
+      "severity": "S2",
+      "exposure": "E1",
+      "controllability": "C1",
+      "asil": "QM",
+      "safety_goal": "SG-6"
+    }
+  ],
+  "safety_goals": [
+    {
+      "id": "SG-1",
+      "asil": "ASIL-B",
+      "description": "cpp-MQTT shall not silently discard messages without recording a drop in metrics.",
+      "derived_from": ["HE-1", "HE-2"],
+      "safe_state": "back-pressure policy activates and drop_count is incremented; consumer notified by separate health check"
+    },
+    {
+      "id": "SG-2",
+      "asil": "ASIL-B",
+      "description": "cpp-MQTT shall not alter payload bytes in transit; the payload delivered to subscribe() shall be byte-identical to the payload passed to publish().",
+      "derived_from": ["HE-3"],
+      "safe_state": "consumer applies application-level integrity check on payload"
+    },
+    {
+      "id": "SG-3",
+      "asil": "ASIL-A",
+      "description": "cpp-MQTT shall not introduce deadlock that prevents API calls from returning.",
+      "derived_from": ["HE-4"],
+      "safe_state": "vehicle watchdog resets ECU if MQTT thread stalls beyond timeout"
+    },
+    {
+      "id": "SG-4",
+      "asil": "QM",
+      "description": "cpp-MQTT channel memory shall be bounded at construction time.",
+      "derived_from": ["HE-5"],
+      "safe_state": "back-pressure policy drops or blocks; heap usage bounded"
+    },
+    {
+      "id": "SG-5",
+      "asil": "QM",
+      "description": "cpp-MQTT shall reject payloads exceeding the MQTT 268,435,455-byte limit before allocation.",
+      "derived_from": ["HE-6"],
+      "safe_state": "ErrPayloadTooLarge returned to caller before any heap allocation attempt"
+    },
+    {
+      "id": "SG-6",
+      "asil": "QM",
+      "description": "cpp-MQTT wildcards shall not match $-prefixed system topics at the first level.",
+      "derived_from": ["HE-7"],
+      "safe_state": "match_topic exclusion enforced; direct address possible only with exact filter"
+    }
+  ]
+}

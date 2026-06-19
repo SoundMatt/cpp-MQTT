@@ -8,6 +8,8 @@
 // fusa:req REQ-MQTT-022 REQ-MQTT-023 REQ-MQTT-024 REQ-MQTT-025 REQ-MQTT-026
 // fusa:req REQ-MQTT-027 REQ-MQTT-028 REQ-MQTT-029 REQ-MQTT-030 REQ-MQTT-031
 // fusa:req REQ-MQTT-032 REQ-MQTT-033 REQ-MQTT-042 REQ-MQTT-043 REQ-MQTT-044
+// fusa:req REQ-MQTT-046 REQ-MQTT-050 REQ-MQTT-052 REQ-MQTT-053 REQ-MQTT-054
+// fusa:req REQ-MQTT-055 REQ-MQTT-056
 
 #include "broker.hpp"
 #include <mqtt/mqtt.hpp>
@@ -47,7 +49,7 @@ public:
 
     // fusa:req REQ-MQTT-028
     std::error_code close() override {
-        unsubscribe();
+        (void)unsubscribe();
         std::lock_guard<std::mutex> lk(send_mu_);
         closed_ = true;
         chan_->close();
@@ -195,11 +197,21 @@ class MockClient : public IClient {
 public:
     explicit MockClient(BrokerImpl* broker) : broker_(broker) {}
 
-    // fusa:req REQ-MQTT-026 REQ-MQTT-029 REQ-MQTT-031
+    // fusa:req REQ-MQTT-026 REQ-MQTT-029 REQ-MQTT-031 REQ-MQTT-053 REQ-MQTT-054 REQ-MQTT-055 REQ-MQTT-056
     std::error_code publish(std::string_view topic,
                             QoS qos,
                             span<const uint8_t> payload) override {
         if (topic.empty()) return ErrTopicEmpty();
+        // REQ-MQTT-053: topic length limit (MQTT §4.7.3)
+        if (topic.size() > 65535u) return ErrTopicEmpty();
+        // REQ-MQTT-054: wildcards not permitted in publish topic (MQTT §4.7.1)
+        // REQ-MQTT-055: null bytes not permitted (MQTT §1.5.3)
+        for (char c : topic) {
+            if (c == '\0' || c == '+' || c == '#') return ErrTopicEmpty();
+        }
+        // REQ-MQTT-056: payload size guard (MQTT §2.2.3 max remaining length)
+        static constexpr std::size_t kMQTTMaxPayload = 268435455u;
+        if (payload.size() > kMQTTMaxPayload) return ErrPayloadTooLarge();
 
         std::lock_guard<std::mutex> lk(mu_);
         if (closed_) return ErrClosed();
@@ -213,12 +225,18 @@ public:
         return {};
     }
 
-    // fusa:req REQ-MQTT-027 REQ-MQTT-030 REQ-MQTT-031
+    // fusa:req REQ-MQTT-027 REQ-MQTT-030 REQ-MQTT-031 REQ-MQTT-053 REQ-MQTT-055
     std::pair<std::shared_ptr<ISubscription>, std::error_code>
     subscribe(std::string_view topic,
               QoS /*qos*/,
               std::vector<relay::SubscriberOption> opts = {}) override {
         if (topic.empty()) return {nullptr, ErrTopicEmpty()};
+        // REQ-MQTT-053: topic length limit
+        if (topic.size() > 65535u) return {nullptr, ErrTopicEmpty()};
+        // REQ-MQTT-055: null bytes not permitted (wildcards ARE valid in subscribe filters)
+        for (char c : topic) {
+            if (c == '\0') return {nullptr, ErrTopicEmpty()};
+        }
 
         std::lock_guard<std::mutex> lk(mu_);
         if (closed_) return {nullptr, ErrClosed()};

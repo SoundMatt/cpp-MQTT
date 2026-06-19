@@ -1,1 +1,185 @@
-{"version": "0.1.0", "assets": [], "threats": [], "risks": []}
+{
+  "document": "TARA-MQTT-001",
+  "title": "Threat Analysis and Risk Assessment — cpp-MQTT",
+  "standard": "ISO/SAE 21434:2021 §15 / IEC 62443-4-1:2018",
+  "version": "0.1.0",
+  "date": "2026-06-19",
+  "scope": "cpp-MQTT library v0.1.0 — in-process MQTT client and mock broker",
+  "assets": [
+    {
+      "id": "A-1",
+      "name": "MQTT message payload",
+      "description": "Vehicle telemetry, sensor readings, or control data carried in mqtt::Message.payload",
+      "security_properties": ["integrity", "confidentiality", "availability"],
+      "impact_if_compromised": "Consumer receives incorrect data; safety-critical decisions may be wrong"
+    },
+    {
+      "id": "A-2",
+      "name": "Topic namespace",
+      "description": "MQTT topic string hierarchy used to route messages to correct consumers",
+      "security_properties": ["integrity", "availability"],
+      "impact_if_compromised": "Messages routed to wrong consumers; denial of service via namespace flooding"
+    },
+    {
+      "id": "A-3",
+      "name": "Channel buffer (Chan<T>)",
+      "description": "In-memory queue holding messages pending delivery to subscriber",
+      "security_properties": ["availability"],
+      "impact_if_compromised": "Buffer exhaustion blocks publisher; messages dropped; pipeline stalls"
+    },
+    {
+      "id": "A-4",
+      "name": "Subscription registry (broker subs_)",
+      "description": "Map of topic filters to raw subscriber pointers in BrokerImpl",
+      "security_properties": ["integrity", "availability"],
+      "impact_if_compromised": "Incorrect routing; use-after-free crash; stale subscriptions"
+    },
+    {
+      "id": "A-5",
+      "name": "RELAY meta map",
+      "description": "relay::Message.meta key-value pairs including mqtt.qos and mqtt.retained",
+      "security_properties": ["integrity"],
+      "impact_if_compromised": "Wrong QoS or retained semantics applied; data misrouted"
+    }
+  ],
+  "damage_scenarios": [
+    {"id": "DS-1", "description": "Vehicle safety signal not delivered; wrong driving decision made", "severity": "Critical", "impact": "S3"},
+    {"id": "DS-2", "description": "Corrupt sensor data triggers incorrect ADAS response", "severity": "Critical", "impact": "S3"},
+    {"id": "DS-3", "description": "MQTT pipeline stall during critical manoeuvre", "severity": "Major", "impact": "S2"},
+    {"id": "DS-4", "description": "ECU crash from memory exhaustion", "severity": "Major", "impact": "S2"},
+    {"id": "DS-5", "description": "Diagnostic or configuration data exposed to unauthorised process", "severity": "Minor", "impact": "S1"}
+  ],
+  "threats": [
+    {
+      "id": "T-1",
+      "stride": "Spoofing",
+      "description": "Attacker or malformed code impersonates a legitimate publisher and injects false sensor data",
+      "asset": "A-1",
+      "attack_vector": "Local process with access to IClient::publish() API",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-2"
+    },
+    {
+      "id": "T-2",
+      "stride": "Tampering",
+      "description": "Attacker modifies MQTT topic string to route data to wrong consumer (e.g., using wildcards in publish topic)",
+      "asset": "A-2",
+      "attack_vector": "API call with manipulated topic argument",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-1"
+    },
+    {
+      "id": "T-3",
+      "stride": "Tampering",
+      "description": "Attacker injects crafted relay::Message with overridden mqtt.qos meta key to bypass QoS semantics",
+      "asset": "A-5",
+      "attack_vector": "Crafted relay::Message passed to NodeAdapter::send()",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-5"
+    },
+    {
+      "id": "T-4",
+      "stride": "Repudiation",
+      "description": "Publisher drops messages silently (back-pressure) with no audit trail",
+      "asset": "A-1",
+      "attack_vector": "High-frequency publish without consumer",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-1"
+    },
+    {
+      "id": "T-5",
+      "stride": "Information Disclosure",
+      "description": "Attacker subscribes to '#' and receives all non-system telemetry including confidential vehicle data",
+      "asset": "A-1",
+      "attack_vector": "IClient::subscribe with '#' filter",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-5"
+    },
+    {
+      "id": "T-6",
+      "stride": "Denial of Service",
+      "description": "Attacker floods publish() with maximum-sized payloads (≤268MB each) to exhaust heap memory",
+      "asset": "A-3",
+      "attack_vector": "High-rate publish with large payloads from hostile process",
+      "attack_complexity": "Medium",
+      "damage_scenario": "DS-4"
+    },
+    {
+      "id": "T-7",
+      "stride": "Denial of Service",
+      "description": "Attacker passes topic string > 65535 bytes to cause unexpected behaviour in topic parsing",
+      "asset": "A-2",
+      "attack_vector": "IClient::publish() or subscribe() with oversized topic string argument",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-3"
+    },
+    {
+      "id": "T-8",
+      "stride": "Denial of Service",
+      "description": "Attacker uses Block back-pressure to cause publisher thread to hang indefinitely",
+      "asset": "A-3",
+      "attack_vector": "Hostile consumer refuses to drain channel; publisher using Block policy blocks",
+      "attack_complexity": "Medium",
+      "damage_scenario": "DS-3"
+    },
+    {
+      "id": "T-9",
+      "stride": "Elevation of Privilege",
+      "description": "Attacker uses '+' or '#' in publish topic to match $SYS topics on other brokers",
+      "asset": "A-2",
+      "attack_vector": "Crafted topic string in publish() call",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-2"
+    },
+    {
+      "id": "T-10",
+      "stride": "Tampering",
+      "description": "Attacker injects null byte in topic string to exploit C-string handling in broker backend",
+      "asset": "A-2",
+      "attack_vector": "IClient::publish() or subscribe() with null byte in topic argument",
+      "attack_complexity": "Low",
+      "damage_scenario": "DS-3"
+    }
+  ],
+  "vulnerabilities": [
+    {"id": "V-1", "threat": "T-1", "description": "No authentication in mock broker; any IClient can publish to any topic"},
+    {"id": "V-2", "threat": "T-2", "description": "Topic string not validated for wildcard characters in publish() prior to v0.1.0"},
+    {"id": "V-3", "threat": "T-3", "description": "relay::Message meta map writable by caller before passing to NodeAdapter::send()"},
+    {"id": "V-4", "threat": "T-4", "description": "back-pressure drops are visible only via metrics(), not via explicit error return from publish()"},
+    {"id": "V-5", "threat": "T-5", "description": "No topic-level ACL in mock broker; '#' subscription reveals all messages"},
+    {"id": "V-6", "threat": "T-6", "description": "No rate limiting or payload budget per publisher"},
+    {"id": "V-7", "threat": "T-7", "description": "Topic length not validated prior to v0.1.0"},
+    {"id": "V-8", "threat": "T-8", "description": "Block policy has no built-in timeout mechanism"},
+    {"id": "V-9", "threat": "T-9", "description": "Wildcard publish not validated prior to v0.1.0"},
+    {"id": "V-10", "threat": "T-10", "description": "Null byte not validated in topic strings prior to v0.1.0"}
+  ],
+  "risks": [
+    {"id": "R-1", "vulnerability": "V-1", "likelihood": "Low", "impact": "Critical", "risk_level": "Medium", "asil": "QM"},
+    {"id": "R-2", "vulnerability": "V-2", "likelihood": "Low", "impact": "Major", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-3", "vulnerability": "V-3", "likelihood": "Low", "impact": "Minor", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-4", "vulnerability": "V-4", "likelihood": "Medium", "impact": "Critical", "risk_level": "Medium", "asil": "ASIL-B"},
+    {"id": "R-5", "vulnerability": "V-5", "likelihood": "Low", "impact": "Minor", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-6", "vulnerability": "V-6", "likelihood": "Low", "impact": "Major", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-7", "vulnerability": "V-7", "likelihood": "Low", "impact": "Major", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-8", "vulnerability": "V-8", "likelihood": "Low", "impact": "Major", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-9", "vulnerability": "V-9", "likelihood": "Low", "impact": "Major", "risk_level": "Low", "asil": "QM"},
+    {"id": "R-10", "vulnerability": "V-10", "likelihood": "Low", "impact": "Major", "risk_level": "Low", "asil": "QM"}
+  ],
+  "mitigations": [
+    {"id": "M-1", "risk": "R-1", "description": "Mock broker use restricted to test environments (AoU-5); v3 TCP client uses OS process isolation", "req": "AoU-5", "status": "implemented"},
+    {"id": "M-2", "risk": "R-2", "description": "REQ-MQTT-054: publish() rejects topics containing '+' or '#'; returns ErrTopicEmpty", "req": "REQ-MQTT-054", "status": "implemented"},
+    {"id": "M-3", "risk": "R-3", "description": "REQ-MQTT-057: to_relay_message() always overwrites mqtt.qos and mqtt.retained regardless of prior meta", "req": "REQ-MQTT-057", "status": "implemented"},
+    {"id": "M-4", "risk": "R-4", "description": "REQ-MQTT-023 + SG-1: metrics.drop_count incremented on every drop; integrating system should alert", "req": "REQ-MQTT-023, REQ-MQTT-042", "status": "implemented"},
+    {"id": "M-5", "risk": "R-5", "description": "ACL is integrator responsibility per AoU; $SYS exclusion in match_topic (REQ-MQTT-018) prevents wildcard access", "req": "REQ-MQTT-018", "status": "implemented"},
+    {"id": "M-6", "risk": "R-6", "description": "REQ-MQTT-056: publish() rejects payload > 268MB before allocation; rate limiting is integrator responsibility", "req": "REQ-MQTT-056", "status": "implemented"},
+    {"id": "M-7", "risk": "R-7", "description": "REQ-MQTT-053: publish() and subscribe() reject topic strings > 65535 bytes", "req": "REQ-MQTT-053", "status": "implemented"},
+    {"id": "M-8", "risk": "R-8", "description": "Block policy must be explicitly requested; watchdog timeout recommended (SAFETY_MANUAL §6.2)", "req": "REQ-MQTT-044", "status": "documented constraint"},
+    {"id": "M-9", "risk": "R-9", "description": "REQ-MQTT-054: publish() rejects topics containing wildcard chars", "req": "REQ-MQTT-054", "status": "implemented"},
+    {"id": "M-10", "risk": "R-10", "description": "REQ-MQTT-055: publish() and subscribe() reject topics containing null bytes", "req": "REQ-MQTT-055", "status": "implemented"}
+  ],
+  "residual_risks": [
+    {"risk": "R-1", "residual": "Low — mock broker only in test; v3 client relies on OS-level process isolation"},
+    {"risk": "R-4", "residual": "Low — metrics available; integrator must implement alerting"},
+    {"risk": "R-8", "residual": "Low — Block policy explicit; watchdog documented in safety manual"}
+  ]
+}

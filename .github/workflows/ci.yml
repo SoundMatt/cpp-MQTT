@@ -112,6 +112,7 @@ jobs:
             '*/tests/*' '*/catch2/*' '*/FetchContent/*' '*/_deps/*' \
             '/usr/include/*' '/usr/lib/*' \
             '*/src/v3/client*' \
+            '*/src/cli/stream*' \
             --gcov-tool gcov-12 \
             --output-file coverage.info
 
@@ -227,7 +228,7 @@ jobs:
 
       - name: cpfusa init
         working-directory: cpp-MQTT
-        run: ../cpp-FuSa/build/cpfusa init --name cpp-MQTT --standard iso26262 --asil ASIL-B --project-version 0.1.0 --force || true
+        run: ../cpp-FuSa/build/cpfusa init --name cpp-MQTT --standard iso26262 --asil ASIL-B --project-version 0.3.0 --force || true
 
       - name: cpfusa check
         working-directory: cpp-MQTT

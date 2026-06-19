@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(cppmqtt
-    VERSION 0.1.0
+    VERSION 0.3.0
     DESCRIPTION "C++ MQTT client library — RELAY-conformant"
     HOMEPAGE_URL "https://github.com/SoundMatt/cpp-MQTT"
     LANGUAGES CXX
@@ -62,6 +62,29 @@ option(CPPMQTT_BUILD_TESTS "Build tests" ON)
 if(CPPMQTT_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# ── CLI binary ────────────────────────────────────────────────────────────────
+
+option(CPPMQTT_BUILD_CLI "Build cpp-mqtt RELAY-conformant CLI binary" ON)
+if(CPPMQTT_BUILD_CLI)
+    add_executable(cpp-mqtt
+        src/cli/main.cpp
+        src/cli/convert.cpp
+        src/cli/stream.cpp
+    )
+    target_compile_definitions(cpp-mqtt PRIVATE
+        CPPMQTT_VERSION="${PROJECT_VERSION}"
+    )
+    target_include_directories(cpp-mqtt PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(cpp-mqtt PRIVATE
+        cppmqtt_lib
+        nlohmann_json::nlohmann_json
+    )
+    install(TARGETS cpp-mqtt DESTINATION bin)
 endif()
 
 message(STATUS "cpp-MQTT v${PROJECT_VERSION} — C++${CMAKE_CXX_STANDARD} / ${CMAKE_BUILD_TYPE}")

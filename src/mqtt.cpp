@@ -74,11 +74,14 @@ std::error_code make_error_code(Errc e) noexcept {
 
 // fusa:req REQ-MQTT-012
 relay::Message Message::to_message() const {
-    return to_relay_message(*this);
+    // Qualified to avoid unqualified lookup resolving to this very member
+    // function (member lookup would otherwise shadow the free function of
+    // the same name inside its own body).
+    return mqtt::to_message(*this);
 }
 
 // fusa:req REQ-MQTT-012 REQ-MQTT-057
-relay::Message to_relay_message(const Message& m) {
+relay::Message to_message(const Message& m) {
     relay::Message rm;
     rm.protocol  = relay::Protocol::MQTT;
     rm.id        = m.topic;
@@ -91,7 +94,7 @@ relay::Message to_relay_message(const Message& m) {
 }
 
 // fusa:req REQ-MQTT-013
-std::pair<Message, std::error_code> from_relay_message(const relay::Message& rm) {
+std::pair<Message, std::error_code> from_message(const relay::Message& rm) {
     Message m;
     m.topic   = rm.id;
     m.payload = rm.payload;
@@ -184,8 +187,9 @@ public:
         return relay::Protocol::MQTT;
     }
 
-    std::error_code send(relay::Message msg) override {
+    std::error_code send(relay::Context ctx, const relay::Message& msg) override {
         if (!client_) return relay::ErrNotConnected();
+        if (ctx.done()) return relay::ErrTimeout();
 
         QoS qos = QoS::AtMostOnce;
         auto it = msg.meta.find("mqtt.qos");
@@ -198,37 +202,36 @@ public:
         return client_->publish(msg.id, qos, payload);
     }
 
-    std::pair<std::shared_ptr<mqtt::Chan<relay::Message>>, std::error_code>
-    subscribe(std::vector<relay::SubscriberOption> opts = {}) override {
+    std::pair<std::shared_ptr<relay::Channel<relay::Message>>, std::error_code>
+    subscribe(relay::SubscriberOptions opts = {}) override {
         if (!client_) {
             return {nullptr, relay::ErrNotConnected()};
         }
 
-        auto cfg   = relay::apply_options(opts);
-        int  depth = cfg.effective_depth(64);
-        auto relay_chan = std::make_shared<mqtt::Chan<relay::Message>>(
-            static_cast<std::size_t>(depth));
+        std::size_t depth = opts.channel_depth > 0 ? opts.channel_depth : 64u;
+        auto relay_chan = std::make_shared<relay::Channel<relay::Message>>(depth);
 
         auto [sub, err] = client_->subscribe("#", QoS::AtMostOnce, {});
         if (err) return {nullptr, err};
 
         auto mqtt_chan = sub->channel();
-        auto bp        = cfg.back_pressure;
+        auto bp        = opts.back_pressure;
+        auto mqtt_sub  = std::move(sub);
 
         // Background thread: convert mqtt::Message → relay::Message.
-        std::thread([mqtt_chan, relay_chan, sub = std::move(sub), bp]() mutable {
+        std::thread([mqtt_chan, relay_chan, mqtt_sub, bp]() mutable {
             while (true) {
                 auto opt = mqtt_chan->recv();
                 if (!opt) break; // channel closed
 
-                relay::Message rm = to_relay_message(*opt);
+                relay::Message rm = to_message(*opt);
 
                 switch (bp) {
                 case relay::BackPressurePolicy::DropOldest:
-                    if (!relay_chan->send_drop_oldest(std::move(rm))) break;
+                    relay_chan->send_drop_oldest(std::move(rm));
                     break;
                 case relay::BackPressurePolicy::Block:
-                    relay_chan->send(std::move(rm));
+                    relay_chan->push(std::move(rm));
                     break;
                 default: // DropNewest
                     relay_chan->try_send(std::move(rm));
@@ -241,7 +244,7 @@ public:
         return {relay_chan, {}};
     }
 
-    std::error_code close() override {
+    std::error_code close() noexcept override {
         if (!client_) return {};
         return client_->close();
     }

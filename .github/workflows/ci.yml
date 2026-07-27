@@ -365,15 +365,8 @@ jobs:
         with:
           go-version: 'stable'
 
-      - name: Attempt relay CLI install (graceful skip if unavailable)
-        run: |
-          go install github.com/SoundMatt/RELAY/cmd/relay@latest || \
-            echo "::notice::RELAY CLI not published yet — relay conform will be run post-publication"
+      - name: Install relay CLI
+        run: go install github.com/SoundMatt/RELAY/cmd/relay@latest
 
-      - name: RELAY conformance gate (graceful skip)
-        run: |
-          if command -v relay &>/dev/null; then
-            relay conform --protocol MQTT --strict || true
-          else
-            echo "::notice::relay CLI not available — skipping RELAY conformance gate"
-          fi
+      - name: RELAY conformance gate
+        run: relay conform --strict ./build/cpp-mqtt

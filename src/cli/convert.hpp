@@ -15,7 +15,7 @@ namespace cppmqtt::cli {
 //   convert --protocol MQTT [--format json]
 //
 // Reads one canonical mqtt::Message value as JSON on stdin, runs it through
-// to_relay_message() (the same code path used at runtime), and writes the
+// to_message() (the same code path used at runtime), and writes the
 // resulting relay::Message as JSON on stdout with a zeroed timestamp so the
 // result is byte-comparable across implementations.
 //

@@ -164,26 +164,26 @@ TEST_CASE("publish accepts payload within the MQTT size limit", "[cyber][REQ-MQT
 
 // ── REQ-MQTT-057: Meta key injection prevention ───────────────────────────────
 
-TEST_CASE("to_relay_message overwrites mqtt.qos even if caller pre-set it", "[cyber][REQ-MQTT-057]") {
+TEST_CASE("to_message overwrites mqtt.qos even if caller pre-set it", "[cyber][REQ-MQTT-057]") {
     Message m;
     m.topic = "t";
     m.qos   = QoS::AtLeastOnce;
 
     // Convert to relay message; the conversion always sets mqtt.qos
-    relay::Message rm = to_relay_message(m);
+    relay::Message rm = to_message(m);
     CHECK(rm.meta.at("mqtt.qos") == "1");
 }
 
-TEST_CASE("to_relay_message always produces correct mqtt.retained key", "[cyber][REQ-MQTT-057]") {
+TEST_CASE("to_message always produces correct mqtt.retained key", "[cyber][REQ-MQTT-057]") {
     Message m;
     m.topic    = "t";
     m.retained = false;
 
-    relay::Message rm = to_relay_message(m);
+    relay::Message rm = to_message(m);
     CHECK(rm.meta.at("mqtt.retained") == "false");
 
     m.retained = true;
-    relay::Message rm2 = to_relay_message(m);
+    relay::Message rm2 = to_message(m);
     CHECK(rm2.meta.at("mqtt.retained") == "true");
 }
 
@@ -197,6 +197,6 @@ TEST_CASE("NodeAdapter::send() validates topic via underlying publish", "[cyber]
     rm.id       = "bad/+/topic";  // wildcard in publish topic
     rm.payload  = bytes("x");
 
-    auto err = node->send(rm);
+    auto err = node->send(relay::Context::background(), rm);
     CHECK(err == ErrTopicEmpty());
 }

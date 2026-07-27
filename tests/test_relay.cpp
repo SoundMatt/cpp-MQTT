@@ -12,7 +12,10 @@
 // fusa:test REQ-RELAY-051 REQ-RELAY-056 REQ-RELAY-059
 
 #include <mqtt/relay.hpp>
+#include <mqtt/channel.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <type_traits>
+#include <utility>
 
 using namespace relay;
 
@@ -191,6 +194,57 @@ TEST_CASE("INode is a polymorphic abstract type", "[relay][REQ-RELAY-013]") {
 TEST_CASE("ICaller extends INode and is abstract", "[relay][REQ-RELAY-014]") {
     CHECK(std::is_abstract<ICaller>::value);
     CHECK((std::is_base_of<INode, ICaller>::value));
+}
+
+// ── Context — spec §18.2 ─────────────────────────────────────────────────────
+
+TEST_CASE("Context::background() never reports done", "[relay][REQ-RELAY-013]") {
+    auto ctx = Context::background();
+    CHECK_FALSE(ctx.done());
+    CHECK_FALSE(ctx.deadline().has_value());
+}
+
+TEST_CASE("Context::with_timeout(0) is immediately done", "[relay][REQ-RELAY-013]") {
+    auto ctx = Context::with_timeout(std::chrono::milliseconds(0));
+    CHECK(ctx.done());
+    CHECK(ctx.deadline().has_value());
+}
+
+TEST_CASE("Context::with_deadline in the future is not yet done", "[relay][REQ-RELAY-013]") {
+    auto ctx = Context::with_deadline(std::chrono::steady_clock::now() + std::chrono::hours(1));
+    CHECK_FALSE(ctx.done());
+}
+
+// ── SubscriberOptions — spec §18.2 C++ binding ───────────────────────────────
+
+TEST_CASE("SubscriberOptions defaults to depth 64 and DropNewest", "[relay][REQ-RELAY-016]") {
+    SubscriberOptions opts;
+    CHECK(opts.channel_depth == 64u);
+    CHECK(opts.back_pressure == BackPressurePolicy::DropNewest);
+}
+
+// ── relay::Channel<T> — spec §18.2 ───────────────────────────────────────────
+
+TEST_CASE("relay::Channel push/recv round-trips a value", "[relay][REQ-RELAY-013]") {
+    Channel<int> ch(4);
+    CHECK(ch.push(7));
+    auto v = ch.recv();
+    REQUIRE(v.has_value());
+    CHECK(*v == 7);
+}
+
+TEST_CASE("relay::Channel::close() is noexcept and unblocks recv", "[relay][REQ-RELAY-013]") {
+    static_assert(noexcept(std::declval<Channel<int>&>().close()));
+    static_assert(noexcept(std::declval<const Channel<int>&>().is_closed()));
+
+    Channel<int> ch(1);
+    ch.close();
+    CHECK(ch.is_closed());
+    CHECK_FALSE(ch.recv().has_value());
+}
+
+TEST_CASE("mqtt::Chan<T> is an alias for relay::Channel<T>", "[relay][REQ-RELAY-013]") {
+    CHECK((std::is_same<mqtt::Chan<int>, Channel<int>>::value));
 }
 
 // ── Health / Metrics / Drainer types ── REQ-RELAY-023 through REQ-RELAY-029 ──

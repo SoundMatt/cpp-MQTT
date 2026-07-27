@@ -118,11 +118,23 @@ struct Message {
     relay::Message to_message() const;
 };
 
+// Free-function conversion helpers — RELAY spec §18.2 ToMessage/FromMessage.
+//
 // fusa:req REQ-MQTT-012
-relay::Message to_relay_message(const Message& m);
+relay::Message to_message(const Message& m);
 
 // fusa:req REQ-MQTT-013
-std::pair<Message, std::error_code> from_relay_message(const relay::Message& m);
+std::pair<Message, std::error_code> from_message(const relay::Message& m);
+
+// Deprecated aliases retained for source compatibility with cpp-MQTT <= v0.3.
+// Prefer to_message()/from_message() (RELAY spec §18.2 naming).
+[[deprecated("renamed to mqtt::to_message() per RELAY spec §18.2")]]
+inline relay::Message to_relay_message(const Message& m) { return to_message(m); }
+
+[[deprecated("renamed to mqtt::from_message() per RELAY spec §18.2")]]
+inline std::pair<Message, std::error_code> from_relay_message(const relay::Message& m) {
+    return from_message(m);
+}
 
 // ── Topic matching ────────────────────────────────────────────────────────────
 

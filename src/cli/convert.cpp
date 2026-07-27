@@ -71,7 +71,7 @@ int run_convert(std::istream& in, std::ostream& out, std::ostream& err,
         return 1;
     }
 
-    relay::Message rm = mqtt::to_relay_message(m);
+    relay::Message rm = mqtt::to_message(m);
     rm.timestamp = {};  // normalise timestamp for cross-implementation comparison
 
     nlohmann::json j = rm;

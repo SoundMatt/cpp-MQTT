@@ -67,6 +67,43 @@ TEST_CASE("format_timestamp: default-constructed time_point yields Go zero time"
     REQUIRE(s == "0001-01-01T00:00:00Z");
 }
 
+TEST_CASE("format_timestamp emits RFC 3339 nanosecond precision", "[cli][timestamp]") {
+    // fusa:test REQ-MQTT-065
+    using namespace std::chrono;
+    // 123456789ns is a whole number of microseconds so the value survives
+    // system_clock::duration platforms whose native resolution is coarser
+    // than nanoseconds (e.g. libc++'s microsecond system_clock).
+    auto tp = system_clock::time_point(
+        duration_cast<system_clock::duration>(seconds(1700000000) + microseconds(123456)));
+    auto s  = cppmqtt::cli::format_timestamp(tp);
+    REQUIRE(s == "2023-11-14T22:13:20.123456000Z");
+}
+
+TEST_CASE("parse_timestamp recovers sub-second precision", "[cli][timestamp]") {
+    // fusa:test REQ-MQTT-065
+    auto tp = cppmqtt::cli::parse_timestamp("2023-11-14T22:13:20.123456000Z");
+    auto us = std::chrono::duration_cast<std::chrono::microseconds>(tp.time_since_epoch()).count();
+    REQUIRE(us == 1700000000LL * 1000000LL + 123456LL);
+}
+
+TEST_CASE("format_timestamp/parse_timestamp round-trip preserves sub-second precision", "[cli][timestamp]") {
+    // fusa:test REQ-MQTT-065
+    using namespace std::chrono;
+    auto original = system_clock::time_point(
+        duration_cast<system_clock::duration>(seconds(1750000042) + microseconds(987654)));
+    auto s        = cppmqtt::cli::format_timestamp(original);
+    auto round_tripped = cppmqtt::cli::parse_timestamp(s);
+    REQUIRE(round_tripped == original);
+}
+
+TEST_CASE("parse_timestamp still accepts whole-second (no fraction) timestamps", "[cli][timestamp]") {
+    // fusa:test REQ-MQTT-065
+    using namespace std::chrono;
+    auto tp = cppmqtt::cli::parse_timestamp("2023-11-14T22:13:20Z");
+    auto expected = system_clock::time_point(seconds(1700000000));
+    REQUIRE(tp == expected);
+}
+
 // ── relay::Message JSON serialisation ────────────────────────────────────────
 
 TEST_CASE("relay::Message round-trips through JSON", "[cli][json]") {

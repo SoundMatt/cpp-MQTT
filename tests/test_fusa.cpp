@@ -107,7 +107,7 @@ TEST_CASE("adapt(nullptr) returns ErrNotConnected on send", "[fusa][REQ-MQTT-021
     msg.id       = "test/topic";
     msg.payload  = bytes("hello");
 
-    auto err = node->send(msg);
+    auto err = node->send(relay::Context::background(), msg);
     CHECK(err == relay::ErrNotConnected());
 }
 
@@ -148,7 +148,7 @@ TEST_CASE("adapt() INode::send publishes to the MQTT client", "[fusa][REQ-MQTT-0
     rm.payload  = bytes("relay-send");
     rm.meta["mqtt.qos"] = "0";
 
-    auto err = node->send(rm);
+    auto err = node->send(relay::Context::background(), rm);
     CHECK(!err);
 
     // Give the route call a moment to arrive (it's synchronous in the mock)

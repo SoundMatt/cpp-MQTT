@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -44,6 +45,13 @@ public:
     const std::string& filter() const { return filter_; }
 
     std::shared_ptr<Chan<Message>> channel() override { return chan_; }
+
+    // drained() reports whether this subscription's delivery channel has
+    // nothing left to deliver (empty or closed).
+    bool drained() const { return chan_->size() == 0 || chan_->is_closed(); }
+
+    // pending() returns the number of messages still queued for delivery.
+    std::size_t pending() const { return chan_->size(); }
 
     std::error_code unsubscribe() override;  // implemented after BrokerImpl
 
@@ -108,8 +116,45 @@ public:
         return m;
     }
 
+    // close_with_drain() blocks until every live subscriber's delivery
+    // channel has been fully drained, or until timeout elapses — whichever
+    // comes first — then closes the broker (relay-spec.md §9.2).
+    //
     // fusa:req REQ-MQTT-024
-    std::error_code close_with_drain(std::chrono::milliseconds /*timeout*/) override {
+    std::error_code close_with_drain(std::chrono::milliseconds timeout) override {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+
+        std::vector<MockSubscription*> live;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            for (auto& kv : subs_) {
+                for (auto* s : kv.second) live.push_back(s);
+            }
+        }
+
+        bool timed_out = false;
+        for (auto* sub : live) {
+            while (!sub->drained()) {
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    timed_out = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (timed_out) break;
+        }
+
+        if (timed_out) {
+            // §9.2: deadline expired with messages still undelivered — close
+            // immediately, counting whatever remains queued as dropped.
+            for (auto* sub : live) {
+                drop_count_.fetch_add(static_cast<uint64_t>(sub->pending()),
+                                       std::memory_order_relaxed);
+            }
+            closed_.store(true, std::memory_order_release);
+            return ErrTimeout();
+        }
+
         closed_.store(true, std::memory_order_release);
         return {};
     }

@@ -269,3 +269,52 @@ TEST_CASE("close_with_drain returns no error", "[mock][REQ-MQTT-024]") {
     auto broker = new_broker();
     CHECK(!broker->close_with_drain(std::chrono::milliseconds(100)));
 }
+
+// close_with_drain must actually wait for a backlogged subscriber to be
+// drained (by another thread) rather than closing immediately.
+TEST_CASE("close_with_drain waits for a slow subscriber to drain", "[mock][REQ-MQTT-024]") {
+    auto broker = new_broker();
+    auto pub    = broker->dial();
+    auto sub_c  = broker->dial();
+
+    auto [sub, err] = sub_c->subscribe("t", QoS::AtMostOnce);
+    REQUIRE(!err);
+    std::shared_ptr<ISubscription> sub_ptr = sub;
+
+    auto pl = bytes("x");
+    CHECK(!pub->publish("t", QoS::AtMostOnce, span<const uint8_t>(pl)));
+    REQUIRE(sub_ptr->channel()->size() == 1u);
+
+    // Drain the one queued message from another thread shortly after
+    // close_with_drain begins waiting.
+    std::thread drainer([sub_ptr] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        (void)sub_ptr->channel()->try_recv();
+    });
+
+    auto drain_err = broker->close_with_drain(std::chrono::milliseconds(500));
+    drainer.join();
+
+    CHECK(!drain_err);
+}
+
+// close_with_drain must return ErrTimeout (and count the still-queued
+// message as dropped) when the deadline elapses before drain completes.
+TEST_CASE("close_with_drain returns ErrTimeout when deadline elapses with backlog", "[mock][REQ-MQTT-024]") {
+    auto broker = new_broker();
+    auto pub    = broker->dial();
+    auto sub_c  = broker->dial();
+
+    auto [sub, err] = sub_c->subscribe("t", QoS::AtMostOnce);
+    REQUIRE(!err);
+
+    auto pl = bytes("x");
+    CHECK(!pub->publish("t", QoS::AtMostOnce, span<const uint8_t>(pl)));
+    REQUIRE(sub->channel()->size() == 1u);
+
+    auto before = broker->metrics().drop_count;
+    auto drain_err = broker->close_with_drain(std::chrono::milliseconds(0));
+    CHECK(drain_err == ErrTimeout());
+    CHECK(broker->metrics().drop_count >= before + 1u);
+    CHECK(broker->health().status == relay::HealthStatus::Down);
+}

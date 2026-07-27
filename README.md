@@ -56,7 +56,7 @@ include(FetchContent)
 FetchContent_Declare(
     cppmqtt
     GIT_REPOSITORY https://github.com/SoundMatt/cpp-MQTT.git
-    GIT_TAG        v0.1.0
+    GIT_TAG        v0.3.0
 )
 FetchContent_MakeAvailable(cppmqtt)
 target_link_libraries(my_target PRIVATE cppmqtt_lib)

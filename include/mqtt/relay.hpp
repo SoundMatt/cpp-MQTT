@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -92,6 +93,43 @@ inline std::error_code ErrNotConnected()    noexcept { return make_error_code(Er
 inline std::error_code ErrTimeout()         noexcept { return make_error_code(Errc::timeout); }
 inline std::error_code ErrPayloadTooLarge() noexcept { return make_error_code(Errc::payload_too_large); }
 
+// ── Context ───────────────────────────────────────────────────────────────────
+
+// Context is the local stand-in for relay::Context (RELAY spec §18.2),
+// kept here per §13.7.3 until the relay.hpp binding is published. It gives
+// INode/ICaller callers a bounded, cancellable deadline the way Go's
+// context.Context does for relay.Node.
+//
+// fusa:req REQ-RELAY-013
+class Context {
+public:
+    static Context background() noexcept { return Context{}; }
+
+    static Context with_deadline(std::chrono::steady_clock::time_point deadline) noexcept {
+        Context c;
+        c.deadline_ = deadline;
+        return c;
+    }
+
+    static Context with_timeout(std::chrono::steady_clock::duration timeout) noexcept {
+        return with_deadline(std::chrono::steady_clock::now() + timeout);
+    }
+
+    // done() reports whether the deadline (if any) has already passed.
+    bool done() const noexcept {
+        return deadline_.has_value() && std::chrono::steady_clock::now() >= *deadline_;
+    }
+
+    std::optional<std::chrono::steady_clock::time_point> deadline() const noexcept {
+        return deadline_;
+    }
+
+private:
+    Context() noexcept = default;
+
+    std::optional<std::chrono::steady_clock::time_point> deadline_;
+};
+
 // ── Back-pressure ─────────────────────────────────────────────────────────────
 
 // fusa:req REQ-RELAY-015
@@ -141,6 +179,18 @@ inline SubscriberConfig apply_options(const std::vector<SubscriberOption>& opts)
     return c;
 }
 
+// SubscriberOptions is the RELAY spec §18.2 C++ binding equivalent of
+// relay.SubscriberConfig (§14.1) — a plain struct used by relay::INode's
+// C++ contract, as opposed to the functional-options form
+// (SubscriberConfig/SubscriberOption above) that cpp-MQTT's own
+// protocol-native mqtt::IClient::subscribe() uses.
+//
+// fusa:req REQ-RELAY-016
+struct SubscriberOptions {
+    std::size_t        channel_depth = 64;
+    BackPressurePolicy back_pressure = BackPressurePolicy::DropNewest;
+};
+
 // ── INode ─────────────────────────────────────────────────────────────────────
 
 // fusa:req REQ-RELAY-013
@@ -151,17 +201,17 @@ public:
     // Returns the protocol this node speaks.
     virtual Protocol protocol() const noexcept = 0;
 
-    // Transmits msg. Returns ErrClosed, ErrNotConnected, ErrTimeout, or
-    // ErrPayloadTooLarge on failure.
-    virtual std::error_code send(Message msg) = 0;
+    // Transmits msg, bounded by ctx. Returns ErrClosed, ErrNotConnected,
+    // ErrTimeout, or ErrPayloadTooLarge on failure.
+    virtual std::error_code send(Context ctx, const Message& msg) = 0;
 
     // Returns a channel of inbound messages. The channel is closed when the
     // node closes (REQ-RELAY-013 §6.3).
-    virtual std::pair<std::shared_ptr<mqtt::Chan<Message>>, std::error_code>
-        subscribe(std::vector<SubscriberOption> opts = {}) = 0;
+    virtual std::pair<std::shared_ptr<Channel<Message>>, std::error_code>
+        subscribe(SubscriberOptions opts = {}) = 0;
 
     // Idempotent close (REQ-RELAY-013 §6.1).
-    virtual std::error_code close() = 0;
+    virtual std::error_code close() noexcept = 0;
 };
 
 // fusa:req REQ-RELAY-014
@@ -169,7 +219,7 @@ class ICaller : public INode {
 public:
     // Synchronous request/response. Returns ErrTimeout if ctx expires.
     virtual std::pair<Message, std::error_code>
-        call(Message req, std::chrono::milliseconds timeout) = 0;
+        call(Context ctx, const Message& req) = 0;
 };
 
 // ── Optional capability interfaces ───────────────────────────────────────────

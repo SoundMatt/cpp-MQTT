@@ -12,7 +12,10 @@
 #include <mqtt/mqtt.hpp>
 #include <mqtt/relay.hpp>
 #include <nlohmann/json.hpp>
+#include <cctype>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <cstring>
 #include <iomanip>
@@ -74,6 +77,11 @@ inline std::vector<uint8_t> b64_decode(const std::string& s) {
 }
 
 // ── Timestamp formatting ──────────────────────────────────────────────────────
+//
+// RELAY spec §4.1 / §18.2: timestamp is RFC 3339 nanosecond (Go's
+// time.RFC3339Nano). format_timestamp()/parse_timestamp() preserve
+// sub-second precision so round-tripping through `convert`/`send`/
+// `subscribe --format json` doesn't silently truncate to whole seconds.
 
 inline std::string format_timestamp(std::chrono::system_clock::time_point tp) {
     // Default-constructed time_point (epoch) is serialised as Go's zero time
@@ -81,7 +89,18 @@ inline std::string format_timestamp(std::chrono::system_clock::time_point tp) {
     if (tp == std::chrono::system_clock::time_point{}) {
         return "0001-01-01T00:00:00Z";
     }
-    auto t = std::chrono::system_clock::to_time_t(tp);
+
+    auto since_epoch = tp.time_since_epoch();
+    auto secs        = std::chrono::duration_cast<std::chrono::seconds>(since_epoch);
+    auto nanos       = std::chrono::duration_cast<std::chrono::nanoseconds>(since_epoch - secs).count();
+    if (nanos < 0) {
+        // Sub-second remainder must stay non-negative for time_points before
+        // the epoch (duration_cast toward zero can leave it negative).
+        nanos += 1000000000LL;
+        secs  -= std::chrono::seconds(1);
+    }
+
+    auto t = static_cast<std::time_t>(secs.count());
     struct tm tm_val;
 #ifdef _WIN32
     gmtime_s(&tm_val, &t);
@@ -89,8 +108,11 @@ inline std::string format_timestamp(std::chrono::system_clock::time_point tp) {
     gmtime_r(&t, &tm_val);
 #endif
     char buf[32];
-    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_val);
-    return buf;
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm_val);
+
+    char out[48];
+    std::snprintf(out, sizeof(out), "%s.%09lldZ", buf, static_cast<long long>(nanos));
+    return out;
 }
 
 inline std::chrono::system_clock::time_point parse_timestamp(const std::string& s) {
@@ -99,14 +121,36 @@ inline std::chrono::system_clock::time_point parse_timestamp(const std::string& 
     }
     struct tm tm_val = {};
     std::istringstream ss(s);
-    ss >> std::get_time(&tm_val, "%Y-%m-%dT%H:%M:%SZ");
+    ss >> std::get_time(&tm_val, "%Y-%m-%dT%H:%M:%S");
     if (ss.fail()) return std::chrono::system_clock::time_point{};
+
+    // Optional ".NNNNNNNNN" fractional-second component (1-9 digits, per
+    // RFC 3339 — Go's RFC3339Nano always emits 9, but accept any length).
+    long long nanos = 0;
+    if (ss.peek() == '.') {
+        ss.get();
+        std::string frac;
+        while (true) {
+            int c = ss.peek();
+            if (c == std::char_traits<char>::eof() || !std::isdigit(c)) break;
+            frac += static_cast<char>(ss.get());
+        }
+        if (!frac.empty()) {
+            while (frac.size() < 9) frac += '0';
+            if (frac.size() > 9) frac.resize(9);
+            nanos = std::stoll(frac);
+        }
+    }
+
 #ifdef _WIN32
     auto t = _mkgmtime(&tm_val);
 #else
     auto t = timegm(&tm_val);
 #endif
-    return std::chrono::system_clock::from_time_t(t);
+    auto tp = std::chrono::system_clock::from_time_t(t);
+    tp += std::chrono::duration_cast<std::chrono::system_clock::duration>(
+        std::chrono::nanoseconds(nanos));
+    return tp;
 }
 
 } // namespace cppmqtt::cli

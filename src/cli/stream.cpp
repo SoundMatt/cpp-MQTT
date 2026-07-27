@@ -83,9 +83,9 @@ static int send_stream(std::istream& in, std::ostream& err,
             err << "send: invalid relay.Message line: " << e.what() << "\n";
             return 1;
         }
-        auto [m, conv_err] = mqtt::from_relay_message(rm);
+        auto [m, conv_err] = mqtt::from_message(rm);
         if (conv_err) {
-            err << "send: from_relay_message: " << conv_err.message() << "\n";
+            err << "send: from_message: " << conv_err.message() << "\n";
             return 1;
         }
         auto pub_err = client->publish(m.topic, m.qos, m.payload);
@@ -191,7 +191,7 @@ int run_subscribe(std::ostream& out, std::ostream& err, int argc, char* argv[]) 
     for (;;) {
         auto msg = chan->recv();
         if (!msg) break;
-        relay::Message rm = mqtt::to_relay_message(*msg);
+        relay::Message rm = mqtt::to_message(*msg);
         nlohmann::json j = rm;
         out << j.dump() << "\n";
         ++n;

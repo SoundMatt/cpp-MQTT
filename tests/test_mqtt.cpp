@@ -117,7 +117,7 @@ TEST_CASE("UserProperty has key and value fields", "[mqtt][REQ-MQTT-011]") {
     CHECK(up.value == "bar");
 }
 
-// ── to_relay_message / from_relay_message ── REQ-MQTT-012 REQ-MQTT-013 ───────
+// ── to_message / from_message ── REQ-MQTT-012 REQ-MQTT-013 ───────────────────
 
 TEST_CASE("Message::to_message produces relay::Message with MQTT protocol", "[mqtt][REQ-MQTT-012]") {
     Message m;
@@ -137,24 +137,24 @@ TEST_CASE("Message::to_message produces relay::Message with MQTT protocol", "[mq
     CHECK(rm.meta.at("mqtt.retained") == "true");
 }
 
-TEST_CASE("to_relay_message: QoS 0 encodes as '0'", "[mqtt][REQ-MQTT-012]") {
+TEST_CASE("to_message: QoS 0 encodes as '0'", "[mqtt][REQ-MQTT-012]") {
     Message m;
     m.topic = "t";
     m.qos   = QoS::AtMostOnce;
-    auto rm = to_relay_message(m);
+    auto rm = to_message(m);
     CHECK(rm.meta.at("mqtt.qos") == "0");
     CHECK(rm.meta.at("mqtt.retained") == "false");
 }
 
-TEST_CASE("to_relay_message: QoS 2 encodes as '2'", "[mqtt][REQ-MQTT-012]") {
+TEST_CASE("to_message: QoS 2 encodes as '2'", "[mqtt][REQ-MQTT-012]") {
     Message m;
     m.topic = "t";
     m.qos   = QoS::ExactlyOnce;
-    auto rm = to_relay_message(m);
+    auto rm = to_message(m);
     CHECK(rm.meta.at("mqtt.qos") == "2");
 }
 
-TEST_CASE("from_relay_message: round-trip topic, payload, qos, retained", "[mqtt][REQ-MQTT-013]") {
+TEST_CASE("from_message: round-trip topic, payload, qos, retained", "[mqtt][REQ-MQTT-013]") {
     relay::Message rm;
     rm.protocol = relay::Protocol::MQTT;
     rm.id       = "vehicle/speed";
@@ -162,7 +162,7 @@ TEST_CASE("from_relay_message: round-trip topic, payload, qos, retained", "[mqtt
     rm.meta["mqtt.qos"]      = "1";
     rm.meta["mqtt.retained"] = "true";
 
-    auto [m, err] = from_relay_message(rm);
+    auto [m, err] = from_message(rm);
     CHECK(!err);
     CHECK(m.topic    == "vehicle/speed");
     CHECK(m.payload  == std::vector<uint8_t>{0xAA, 0xBB});
@@ -170,23 +170,43 @@ TEST_CASE("from_relay_message: round-trip topic, payload, qos, retained", "[mqtt
     CHECK(m.retained == true);
 }
 
-TEST_CASE("from_relay_message: QoS 2 decodes correctly", "[mqtt][REQ-MQTT-013]") {
+TEST_CASE("from_message: QoS 2 decodes correctly", "[mqtt][REQ-MQTT-013]") {
     relay::Message rm;
     rm.id = "t";
     rm.meta["mqtt.qos"] = "2";
-    auto [m, err] = from_relay_message(rm);
+    auto [m, err] = from_message(rm);
     CHECK(!err);
     CHECK(m.qos == QoS::ExactlyOnce);
 }
 
-TEST_CASE("from_relay_message: missing meta keys produce defaults", "[mqtt][REQ-MQTT-013]") {
+TEST_CASE("from_message: missing meta keys produce defaults", "[mqtt][REQ-MQTT-013]") {
     relay::Message rm;
     rm.id = "t";
-    auto [m, err] = from_relay_message(rm);
+    auto [m, err] = from_message(rm);
     CHECK(!err);
     CHECK(m.qos      == QoS::AtMostOnce);
     CHECK(m.retained == false);
 }
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+TEST_CASE("to_relay_message/from_relay_message deprecated aliases still work", "[mqtt][REQ-MQTT-012][REQ-MQTT-013]") {
+    Message m;
+    m.topic = "t";
+    m.qos   = QoS::AtLeastOnce;
+
+    auto rm         = to_relay_message(m);
+    auto [m2, err2] = from_relay_message(rm);
+
+    CHECK(rm.meta.at("mqtt.qos") == "1");
+    CHECK(!err2);
+    CHECK(m2.qos == QoS::AtLeastOnce);
+}
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 // ── match_topic ── REQ-MQTT-014 through REQ-MQTT-018 ─────────────────────────
 

@@ -56,7 +56,7 @@ include(FetchContent)
 FetchContent_Declare(
     cppmqtt
     GIT_REPOSITORY https://github.com/SoundMatt/cpp-MQTT.git
-    GIT_TAG        v0.3.0
+    GIT_TAG        v0.5.0
 )
 FetchContent_MakeAvailable(cppmqtt)
 target_link_libraries(my_target PRIVATE cppmqtt_lib)
@@ -71,6 +71,27 @@ ctest --test-dir build --output-on-failure
 ```
 
 Requires C++17. Tested with GCC 12, Clang 14, AppleClang, and MSVC (VS 2022).
+
+## Interop testing
+
+Beyond the in-process mock broker (`src/mock/`), cpp-MQTT is tested against
+a real, independent Eclipse Mosquitto broker — see `ROADMAP.md`'s "Interop
+testing" section and the `mqtt-interop` CI job:
+
+- cpp-MQTT's own `v3::dial()` client publishing and subscribing over real
+  TCP to a real broker (`tests/test_v3.cpp`, `MQTT_BROKER`-gated).
+- Independent verification with Mosquitto's own `mosquitto_pub`/`mosquitto_sub`
+  CLI tools in both directions (`tests/test_mosquitto_interop.cpp`, built
+  via `-DCPPMQTT_INTEROP_TESTS=ON`):
+
+```bash
+# macOS: brew install mosquitto      (ships the broker + the CLI tools)
+# Linux: apt-get install mosquitto mosquitto-clients
+mosquitto -d -p 1883
+cmake -B build -DCPPMQTT_INTEROP_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+MQTT_BROKER=127.0.0.1:1883 ./build/tests/cppmqtt_mosquitto_interop_tests
+```
 
 ## RELAY conformance
 

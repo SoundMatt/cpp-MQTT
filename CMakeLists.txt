@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(cppmqtt
-    VERSION 0.3.0
+    VERSION 0.5.0
     DESCRIPTION "C++ MQTT client library — RELAY-conformant"
     HOMEPAGE_URL "https://github.com/SoundMatt/cpp-MQTT"
     LANGUAGES CXX
@@ -57,6 +57,17 @@ if(WIN32)
 endif()
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
+
+# Off by default: gates tests/test_mosquitto_interop.cpp, which compiles
+# into a separate cppmqtt_mosquitto_interop_tests binary that spawns the
+# real Mosquitto `mosquitto_pub`/`mosquitto_sub` CLI tools as an independent
+# third-party oracle against a real broker named by $MQTT_BROKER. Declared
+# before add_subdirectory(tests) below so tests/CMakeLists.txt sees it. See
+# tests/test_mosquitto_interop.cpp's module doc comment and
+# .github/workflows/ci.yml's `mqtt-interop` job.
+option(CPPMQTT_INTEROP_TESTS
+    "Build live third-party MQTT broker interop tests (requires mosquitto-clients CLI + a reachable broker at $MQTT_BROKER)"
+    OFF)
 
 option(CPPMQTT_BUILD_TESTS "Build tests" ON)
 if(CPPMQTT_BUILD_TESTS)

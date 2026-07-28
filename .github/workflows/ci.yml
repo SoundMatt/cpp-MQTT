@@ -199,6 +199,106 @@ jobs:
           UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
         run: ctest --test-dir build-san --output-on-failure -j1
 
+  mqtt-interop:
+    name: Live Mosquitto broker interop (ROADMAP.md "Interop testing")
+    runs-on: ubuntu-22.04
+    needs: build-and-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools (cmake, ninja, mosquitto-clients CLI)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake ninja-build mosquitto-clients
+
+      # Probe-then-skip-cleanly (mirrors rust-DDS's cyclone-interop CI job):
+      # started as a plain `docker run` step rather than a GitHub Actions
+      # `services:` container deliberately — a `services:` container is
+      # pulled by the runner *before* any job step runs, and a failed pull
+      # there hard-fails the whole job with no chance for this job's own
+      # steps to catch and skip it. Doing the pull here, with retries, keeps
+      # a transient registry hiccup (observed in practice — see PR #14)
+      # from turning into a red job instead of a clean skip: the real,
+      # independent broker container is not something ordinary CI runs
+      # should be blocked on.
+      - name: Pull and start Mosquitto broker
+        id: probe
+        run: |
+          pulled=false
+          for i in 1 2 3; do
+            if docker pull eclipse-mosquitto:latest; then
+              pulled=true
+              break
+            fi
+            echo "::warning::docker pull eclipse-mosquitto:latest failed (attempt $i/3)"
+            sleep 5
+          done
+
+          if [ "$pulled" != "true" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Could not pull eclipse-mosquitto:latest after 3 attempts — skipping live-broker interop tests"
+            exit 0
+          fi
+
+          # Current published image's default /mosquitto/config/mosquitto.conf
+          # already sets `listener 1883` + `allow_anonymous true` (verified
+          # directly — docker pull + docker run — before writing this job),
+          # so no custom config/volume mount is needed.
+          docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:latest
+
+          for i in $(seq 1 20); do
+            if (exec 3<>/dev/tcp/127.0.0.1/1883) 2>/dev/null; then
+              exec 3<&- 3>&- 2>/dev/null || true
+              echo "available=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "available=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::Mosquitto broker container not reachable on 127.0.0.1:1883 after 20s — skipping live-broker interop tests"
+
+      - name: Configure (CPPMQTT_INTEROP_TESTS=ON)
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=17 \
+            -DCPPMQTT_INTEROP_TESTS=ON \
+            -G Ninja
+
+      - name: Build
+        if: steps.probe.outputs.available == 'true'
+        run: cmake --build build --parallel
+
+      - name: "Deliverable 1: own-API round-trip against the real broker (tests/test_v3.cpp)"
+        if: steps.probe.outputs.available == 'true'
+        env:
+          MQTT_BROKER: 127.0.0.1:1883
+        run: ./build/tests/cppmqtt_tests "[integration]"
+
+      - name: "Deliverable 2: mosquitto_pub/mosquitto_sub CLI interop, both directions"
+        if: steps.probe.outputs.available == 'true'
+        env:
+          MQTT_BROKER: 127.0.0.1:1883
+        run: |
+          # Exit code 4 is Catch2's own signal that every test case in the
+          # run hit SKIP() (see catch_session.cpp / tests/CMakeLists.txt's
+          # SKIP_RETURN_CODE note) — treat that the same as the broker
+          # probe above: a clean, non-failing skip, not a red job.
+          set +e
+          ./build/tests/cppmqtt_mosquitto_interop_tests
+          rc=$?
+          set -e
+          if [ "$rc" -eq 4 ]; then
+            echo "::notice::All mosquitto_pub/mosquitto_sub interop tests skipped (e.g. CLI tools unreachable) — treating as clean skip, not a failure"
+            exit 0
+          fi
+          exit "$rc"
+
+      - name: Stop Mosquitto broker
+        if: always() && steps.probe.outputs.available == 'true'
+        run: docker rm -f mosquitto
+
   x-fusa:
     name: cpp-FuSa ASIL-B qualification
     runs-on: ubuntu-22.04

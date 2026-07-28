@@ -4,6 +4,14 @@ All notable changes to cpp-MQTT are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Live interop testing infrastructure — cpp-MQTT tested against a real, independent Eclipse Mosquitto broker rather than only its own in-process mock broker (`ROADMAP.md`'s "Interop testing" section):
+  - `tests/test_mosquitto_interop.cpp` (new `CPPMQTT_INTEROP_TESTS` CMake option, default `OFF`, separate `cppmqtt_mosquitto_interop_tests` binary): third-party verification using Mosquitto's own `mosquitto_pub`/`mosquitto_sub` CLI tools in both directions — cpp-MQTT publishes and `mosquitto_sub` independently verifies field-exact receipt; `mosquitto_pub` publishes and cpp-MQTT independently verifies field-exact receipt/decoding
+  - `mqtt-interop` CI job (`.github/workflows/ci.yml`): a real `eclipse-mosquitto` broker as a GitHub Actions `services:` container, `mosquitto-clients` (apt) for the CLI tools, and a probe-then-skip-cleanly posture (`::notice::` + exit 0, not a hard failure) when the broker service is unreachable
+
+## [0.4.0] — 2026-07-27
+
 ### Fixed
 
 - `relay-conform` CI job now actually gates the build: dropped the invalid `--protocol` flag, passes the built `./build/cpp-mqtt` binary, and no longer swallows a failing exit code with `|| true` (§20.1)

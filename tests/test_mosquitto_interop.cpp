@@ -21,9 +21,9 @@
 //!
 //! For MQTT that independent peer is much simpler to stand up than DDS's
 //! CycloneDDS (no discovery multicast, no native OS privileges, no second
-//! language runtime) — just a real Mosquitto broker (a GitHub Actions
-//! `services:` container, see `.github/workflows/ci.yml`'s `mqtt-interop`
-//! job) plus Mosquitto's own `mosquitto_pub`/`mosquitto_sub` CLI tools
+//! language runtime) — just a real Mosquitto broker (a Docker container
+//! started in CI, see `.github/workflows/ci.yml`'s `mqtt-interop` job)
+//! plus Mosquitto's own `mosquitto_pub`/`mosquitto_sub` CLI tools
 //! (`apt install mosquitto-clients`) as the independent validator:
 //!
 //!   1. cpp-MQTT's own `v3::dial()` client publishes; `mosquitto_sub`

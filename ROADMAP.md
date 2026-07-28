@@ -43,7 +43,7 @@ closes it the same way: a real, independent peer.
 For MQTT this independent peer is much simpler to stand up than DDS's
 CycloneDDS or a CAN bus peer — no discovery multicast, no native OS
 privileges, no second language runtime. A real Eclipse Mosquitto broker (a
-GitHub Actions `services:` container) plus Mosquitto's own bundled
+Docker container started in CI) plus Mosquitto's own bundled
 `mosquitto_pub`/`mosquitto_sub` CLI tools (`apt install mosquitto-clients`)
 are enough:
 
@@ -64,15 +64,19 @@ are enough:
   - `mosquitto_pub` independently publishes; cpp-MQTT subscribes via its
     own API and verifies correct receipt and decoding.
 
-CI wiring: the `mqtt-interop` job (`.github/workflows/ci.yml`) runs a real
-`eclipse-mosquitto` broker as a GitHub Actions `services:` container (no
-custom config/volume mount needed — the current published image's default
-`mosquitto.conf` already sets `listener 1883` + `allow_anonymous true`),
-installs `mosquitto-clients` via apt for the CLI tools, and probes the
-broker port before running either deliverable — a services: container has
-no built-in readiness gate here (the image ships no `HEALTHCHECK`), so the
-job polls the port for up to 20s and, mirroring rust-DDS's own
-`cyclone-interop` CI job's probe-then-skip-cleanly posture, emits an
-`::notice::` and exits 0 (not red) rather than hard-failing when the broker
-never becomes reachable — a real, environment-dependent broker container is
-not something ordinary CI runs should be blocked on.
+CI wiring: the `mqtt-interop` job (`.github/workflows/ci.yml`) `docker
+pull`s + `docker run`s a real `eclipse-mosquitto` broker as a plain job
+step, not a GitHub Actions `services:` container — a `services:` container
+is pulled by the runner *before* any job step runs, so a failed pull there
+hard-fails the whole job with no chance to catch and skip it, which is
+exactly the scenario this job needs to survive gracefully (observed in
+practice: PR #14's first CI run hit a transient `docker pull` timeout
+against `registry-1.docker.io`). No custom config/volume mount is needed —
+the current published image's default `mosquitto.conf` already sets
+`listener 1883` + `allow_anonymous true` (verified directly). The job
+retries the pull up to 3 times, then polls the broker port for up to 20s
+once it's running, and — mirroring rust-DDS's own `cyclone-interop` CI
+job's probe-then-skip-cleanly posture — emits an `::notice::` and exits 0
+(not red) rather than hard-failing if the broker never becomes reachable —
+a real, environment-dependent broker container is not something ordinary
+CI runs should be blocked on.

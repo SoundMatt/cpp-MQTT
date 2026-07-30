@@ -229,7 +229,7 @@ TEST_CASE("SubscriberOptions defaults to depth 64 and DropNewest", "[relay][REQ-
 // routing-key rules (they're SOMEIP/DDS-only), but the fields MUST still
 // exist on the struct for spec-conformant construction/interop with other
 // protocol adapters sharing this header.
-TEST_CASE("SubscriberOptions has spec §18.2 event_id/topic_name fields, default zero/empty", "[relay][REQ-RELAY-016]") {
+TEST_CASE("SubscriberOptions has spec 18.2 event_id/topic_name fields, default zero/empty", "[relay][REQ-RELAY-016]") {
     SubscriberOptions opts;
     CHECK(opts.event_id == 0u);
     CHECK(opts.topic_name.empty());

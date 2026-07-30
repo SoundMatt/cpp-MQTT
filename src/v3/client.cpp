@@ -148,6 +148,23 @@ public:
                             QoS qos,
                             span<const uint8_t> payload) override {
         if (topic.empty()) return ErrTopicEmpty();
+        // Topic name is length-prefixed with 2 bytes on the wire (§1.5.3) and
+        // Remaining Length is capped at 268,435,455 (§2.2.3). Reject over-sized
+        // fields here so the encoder never silently wraps/misframes the packet.
+        if (topic.size() > 65535u) return ErrTopicEmpty();
+        // Guard against the *total* PUBLISH Remaining Length exceeding the
+        // wire maximum, not just the payload: build_publish's body is
+        // 2 (topic length prefix) + topic + [2 (packet id) if QoS>0] +
+        // payload, and that full sum is what encode_varlen must represent
+        // in <=4 bytes. Checking payload.size() alone would let a large
+        // topic push the total over the limit even though this check
+        // passed, silently producing a malformed/misframed packet.
+        constexpr std::size_t kMaxRemainingLength = 268435455u;
+        std::size_t remaining_length = 2u + topic.size() + payload.size();
+        if (qos == QoS::AtLeastOnce || qos == QoS::ExactlyOnce) {
+            remaining_length += 2u;
+        }
+        if (remaining_length > kMaxRemainingLength) return ErrPayloadTooLarge();
         if (closed_.load(std::memory_order_acquire)) return ErrClosed();
 
         uint16_t pkt_id = 0;

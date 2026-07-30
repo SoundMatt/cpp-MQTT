@@ -143,6 +143,62 @@ TEST_CASE("decode_varlen round-trips encode_varlen", "[v3]") {
     }
 }
 
+// fusa:test REQ-MQTT-056
+TEST_CASE("encode_varlen: accepts exactly the MQTT max Remaining Length (268435455)",
+          "[v3][REQ-MQTT-056]") {
+    auto v = encode_varlen(268435455);
+    REQUIRE(v.size() == 4u);
+    // Canonical MQTT 3.1.1 §2.2.3 max-length encoding: 0xFF 0xFF 0xFF 0x7F.
+    CHECK(v[0] == 0xFF);
+    CHECK(v[1] == 0xFF);
+    CHECK(v[2] == 0xFF);
+    CHECK(v[3] == 0x7F);
+
+    // And it round-trips through decode_varlen back to the same value.
+    std::size_t pos = 0;
+    CHECK(decode_varlen(v.data(), v.size(), &pos) == 268435455);
+    CHECK(pos == 4u);
+}
+
+// fusa:test REQ-MQTT-056
+TEST_CASE("encode_varlen: never emits a malformed/unterminated field for oversized input",
+          "[v3][REQ-MQTT-056]") {
+    // Callers (V3Client::publish) must reject bodies over the max before
+    // reaching encode_varlen; this checks the encoder itself is still safe
+    // as defense-in-depth and never regresses to a >4-byte or
+    // still-continuing 4-byte field.
+    for (int n : {268435456, 300000000, 1000000000}) {
+        auto v = encode_varlen(n);
+        REQUIRE(v.size() == 4u);
+        // The 4th (final) byte must have its continuation bit clear —
+        // otherwise a decoder would (correctly, per §2.2.3) treat this as
+        // still-incomplete and try to read a 5th byte from whatever comes
+        // next on the wire, which is exactly the parser-desync failure
+        // mode this fix closes.
+        CHECK((v[3] & 0x80) == 0);
+
+        // decode_varlen must accept the result as well-formed (it is a
+        // valid, if clamped, varint) — it must never return -1 (malformed).
+        std::size_t pos = 0;
+        int decoded = decode_varlen(v.data(), v.size(), &pos);
+        CHECK(decoded != -1);
+        CHECK(pos == 4u);
+    }
+}
+
+// fusa:test REQ-MQTT-056
+TEST_CASE("decode_varlen rejects an unterminated 4-byte (would-be 5-byte) field",
+          "[v3][REQ-MQTT-056]") {
+    // Continuation bit set on all 4 bytes: per MQTT 3.1.1 §2.2.3 a Remaining
+    // Length field is at most 4 bytes, so a decoder must treat a value whose
+    // encoding does not terminate within 4 bytes as malformed rather than
+    // reading a 5th byte from the stream (which would desync the parser on
+    // whatever the next packet's bytes happen to be).
+    const uint8_t malformed[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    std::size_t pos = 0;
+    CHECK(decode_varlen(malformed, sizeof(malformed), &pos) == -1);
+}
+
 // ── Integration tests (gated on MQTT_BROKER env var) ─────────────────────────
 
 #ifdef _MSC_VER

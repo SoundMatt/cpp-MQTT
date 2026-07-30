@@ -4,11 +4,26 @@ All notable changes to cpp-MQTT are documented here.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-07-30
+
+### Fixed
+
+- `encode_varlen` (`src/v3/packet.cpp`) no longer emits an unbounded/malformed Remaining Length field for oversized input: the encode loop is now hard-bounded to the MQTT 3.1.1 §2.2.3 maximum of 4 bytes (268,435,455), with an explicit clamp so an over-limit value can never leave the loop with its continuation bit still set on the 4th byte — the class of wire-desync bug where a permissive decoder would try to read a nonexistent 5th length byte from whatever came next in the stream
+- `V3Client::publish` (`src/v3/client.cpp`) now rejects a PUBLISH whose *total* Remaining Length (2-byte topic-length prefix + topic + optional 2-byte packet id for QoS 1/2 + payload) would exceed 268,435,455, returning `ErrPayloadTooLarge`; previously only the in-process mock guarded payload size at all, and only against the payload alone, so a real client could still be pushed over the wire maximum by a large topic even with a payload under the limit
+- `encode_str`/`encode_bytes` (`src/v3/packet.cpp`) now clamp to the MQTT UTF-8 string/binary-data maximum of 65,535 bytes instead of writing a `size() >> 8` / `size() & 0xFF` length prefix that silently wrapped for inputs >= 65,536 bytes, producing a length prefix that disagreed with the actual bytes written (a silent frame-corruption defect on the real TCP client path, which had no upstream topic-length guard)
+- `match_topic` (`src/mqtt.cpp`) now correctly handles a `+` single-level wildcard combined with a trailing `#` multi-level wildcard (MQTT §4.7.1), e.g. `sport/+/#` matching `sport/tennis/player1`; the previous `prefix/#` fast path did a literal string-prefix comparison that never wildcard-expanded a `+` inside the prefix, so any subscription combining the two wildcards silently matched nothing
+
+## [0.5.0] — 2026-07-27
+
 ### Added
 
 - Live interop testing infrastructure — cpp-MQTT tested against a real, independent Eclipse Mosquitto broker rather than only its own in-process mock broker (`ROADMAP.md`'s "Interop testing" section):
   - `tests/test_mosquitto_interop.cpp` (new `CPPMQTT_INTEROP_TESTS` CMake option, default `OFF`, separate `cppmqtt_mosquitto_interop_tests` binary): third-party verification using Mosquitto's own `mosquitto_pub`/`mosquitto_sub` CLI tools in both directions — cpp-MQTT publishes and `mosquitto_sub` independently verifies field-exact receipt; `mosquitto_pub` publishes and cpp-MQTT independently verifies field-exact receipt/decoding
   - `mqtt-interop` CI job (`.github/workflows/ci.yml`): a real `eclipse-mosquitto` broker as a GitHub Actions `services:` container, `mosquitto-clients` (apt) for the CLI tools, and a probe-then-skip-cleanly posture (`::notice::` + exit 0, not a hard failure) when the broker service is unreachable
+
+### Fixed
+
+- CI and release workflows now pin the `cpp-FuSa` checkout to `v0.15.0` instead of floating on the default branch
 
 ## [0.4.0] — 2026-07-27
 

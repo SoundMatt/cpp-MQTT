@@ -22,20 +22,25 @@ static std::vector<uint8_t> encode_u16(uint16_t n) {
 }
 
 static std::vector<uint8_t> encode_str(const std::string& s) {
+    // MQTT UTF-8 strings carry a 2-byte length prefix (max 65,535 bytes).
+    // Clamp so an over-length string can never wrap the length field and
+    // silently corrupt the frame; callers reject over-length input up front.
+    std::size_t n = s.size() > 0xFFFFu ? 0xFFFFu : s.size();
     std::vector<uint8_t> buf;
-    buf.reserve(2 + s.size());
-    buf.push_back(static_cast<uint8_t>(s.size() >> 8));
-    buf.push_back(static_cast<uint8_t>(s.size() & 0xFF));
-    for (char c : s) buf.push_back(static_cast<uint8_t>(c));
+    buf.reserve(2 + n);
+    buf.push_back(static_cast<uint8_t>(n >> 8));
+    buf.push_back(static_cast<uint8_t>(n & 0xFF));
+    for (std::size_t i = 0; i < n; ++i) buf.push_back(static_cast<uint8_t>(s[i]));
     return buf;
 }
 
 static std::vector<uint8_t> encode_bytes(const std::vector<uint8_t>& b) {
+    std::size_t n = b.size() > 0xFFFFu ? 0xFFFFu : b.size();
     std::vector<uint8_t> out;
-    out.reserve(2 + b.size());
-    out.push_back(static_cast<uint8_t>(b.size() >> 8));
-    out.push_back(static_cast<uint8_t>(b.size() & 0xFF));
-    out.insert(out.end(), b.begin(), b.end());
+    out.reserve(2 + n);
+    out.push_back(static_cast<uint8_t>(n >> 8));
+    out.push_back(static_cast<uint8_t>(n & 0xFF));
+    out.insert(out.end(), b.begin(), b.begin() + static_cast<ptrdiff_t>(n));
     return out;
 }
 
@@ -58,9 +63,19 @@ static void append(std::vector<uint8_t>& dst, const std::vector<uint8_t>& src) {
 // ── Variable-length encoding ──────────────────────────────────────────────────
 
 std::vector<uint8_t> encode_varlen(int n) {
-    if (n == 0) return {0};
+    if (n <= 0) return {0};
+    // MQTT 3.1.1 §2.2.3 caps the Remaining Length at 4 bytes (268,435,455).
+    // Callers (e.g. V3Client::publish) must reject bodies above the maximum
+    // before ever reaching this function. Clamp defensively here too: without
+    // it, an unguarded caller passing n > 268435455 would make the loop below
+    // exhaust its 4-iteration bound with a nonzero remainder still pending,
+    // leaving the continuation bit set on the 4th byte — a 4-byte sequence
+    // that still isn't a valid terminated varint. Clamping guarantees this
+    // function can never emit anything but a well-formed (correctly
+    // terminated) variable-length integer.
+    if (n > 268435455) n = 268435455;
     std::vector<uint8_t> buf;
-    while (n > 0) {
+    for (int i = 0; i < 4 && n > 0; ++i) {
         uint8_t b = static_cast<uint8_t>(n % 128);
         n /= 128;
         if (n > 0) b |= 0x80;

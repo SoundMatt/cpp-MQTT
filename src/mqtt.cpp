@@ -131,21 +131,9 @@ bool match_topic(std::string_view filter, std::string_view topic) {
         return !topic_is_system;
     }
 
-    // 'filter/subtree/#' — matches filter/subtree and anything beneath it.
-    if (filter.size() >= 2 &&
-        filter[filter.size()-2] == '/' &&
-        filter[filter.size()-1] == '#') {
-        std::string_view prefix = filter.substr(0, filter.size() - 2);
-        if (topic_is_system && (prefix.empty() || prefix[0] != '$')) {
-            return false;
-        }
-        return topic == prefix ||
-               (topic.size() > prefix.size() + 1 &&
-                topic.substr(0, prefix.size()) == prefix &&
-                topic[prefix.size()] == '/');
-    }
-
-    // No '#' — match level-by-level with '+' as single-level wildcard.
+    // Match level-by-level with '+' as single-level wildcard and a trailing
+    // '#' as a multi-level wildcard (MQTT §4.7.1 — '+' and '#' may be
+    // combined, e.g. "sport/+/#" matches "sport/tennis/player1").
     // Split filter and topic by '/'.
     auto split = [](std::string_view s, char delim, std::vector<std::string_view>& out) {
         out.clear();
@@ -161,6 +149,23 @@ bool match_topic(std::string_view filter, std::string_view topic) {
     std::vector<std::string_view> f_parts, t_parts;
     split(filter, '/', f_parts);
     split(topic, '/', t_parts);
+
+    // Trailing '#' matches the current level and everything beneath it.
+    bool has_multi = !f_parts.empty() && f_parts.back() == "#";
+    if (has_multi) {
+        // A leading wildcard never matches a '$' system topic.
+        if (topic_is_system && (f_parts[0] == "+" || f_parts[0] == "#")) return false;
+        // Topic must have at least the fixed (pre-'#') levels present.
+        if (t_parts.size() < f_parts.size() - 1) return false;
+        for (std::size_t i = 0; i + 1 < f_parts.size(); ++i) {
+            if (f_parts[i] == "+") {
+                if (i == 0 && topic_is_system) return false;
+                continue;
+            }
+            if (f_parts[i] != t_parts[i]) return false;
+        }
+        return true;
+    }
 
     if (f_parts.size() != t_parts.size()) return false;
 

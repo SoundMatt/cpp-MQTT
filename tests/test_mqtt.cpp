@@ -265,6 +265,17 @@ TEST_CASE("match_topic: multi-level '+' wildcards", "[mqtt][REQ-MQTT-016]") {
     CHECK_FALSE(match_topic("+/+", "a/b/c"));
 }
 
+TEST_CASE("match_topic: '+' combined with trailing '#'", "[mqtt][REQ-MQTT-016][REQ-MQTT-017]") {
+    // MQTT §4.7.1 permits combining '+' and '#'.
+    CHECK(match_topic("a/+/#",     "a/b/c"));
+    CHECK(match_topic("a/+/#",     "a/b/c/d"));
+    CHECK(match_topic("sport/+/#", "sport/tennis/player1"));
+    CHECK(match_topic("+/#",       "a/b"));
+    CHECK_FALSE(match_topic("a/+/#", "a"));
+    CHECK_FALSE(match_topic("a/+/#", "x/b/c"));
+    CHECK_FALSE(match_topic("+/#",   "$SYS/broker"));
+}
+
 TEST_CASE("match_topic: system topic exact match allowed even with $", "[mqtt][REQ-MQTT-018]") {
     CHECK(match_topic("$SYS/broker/clients", "$SYS/broker/clients"));
 }

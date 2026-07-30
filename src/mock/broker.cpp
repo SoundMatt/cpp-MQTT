@@ -117,13 +117,11 @@ public:
     }
 
     // close_with_drain() blocks until every live subscriber's delivery
-    // channel has been fully drained, or until timeout elapses — whichever
-    // comes first — then closes the broker (relay-spec.md §9.2).
+    // channel has been fully drained, or until ctx is done — whichever
+    // comes first — then closes the broker (relay-spec.md §9.2, §18.2).
     //
     // fusa:req REQ-MQTT-024
-    std::error_code close_with_drain(std::chrono::milliseconds timeout) override {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
-
+    std::error_code close_with_drain(relay::Context ctx) override {
         std::vector<MockSubscription*> live;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -135,7 +133,7 @@ public:
         bool timed_out = false;
         for (auto* sub : live) {
             while (!sub->drained()) {
-                if (std::chrono::steady_clock::now() >= deadline) {
+                if (ctx.done()) {
                     timed_out = true;
                     break;
                 }

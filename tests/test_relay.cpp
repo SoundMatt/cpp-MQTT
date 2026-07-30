@@ -223,6 +223,23 @@ TEST_CASE("SubscriberOptions defaults to depth 64 and DropNewest", "[relay][REQ-
     CHECK(opts.back_pressure == BackPressurePolicy::DropNewest);
 }
 
+// event_id/topic_name were added to relay::SubscriberOptions in RELAY spec
+// v1.13 (§18.2) — present in Go's relay.SubscriberConfig (§14.1) since v1.0,
+// only added to the C++ binding text in v1.13. MQTT ignores both per §18.2's
+// routing-key rules (they're SOMEIP/DDS-only), but the fields MUST still
+// exist on the struct for spec-conformant construction/interop with other
+// protocol adapters sharing this header.
+TEST_CASE("SubscriberOptions has spec 18.2 event_id/topic_name fields, default zero/empty", "[relay][REQ-RELAY-016]") {
+    SubscriberOptions opts;
+    CHECK(opts.event_id == 0u);
+    CHECK(opts.topic_name.empty());
+
+    opts.event_id = 42;
+    opts.topic_name = "some/topic";
+    CHECK(opts.event_id == 42u);
+    CHECK(opts.topic_name == "some/topic");
+}
+
 // ── relay::Channel<T> — spec §18.2 ───────────────────────────────────────────
 
 TEST_CASE("relay::Channel push/recv round-trips a value", "[relay][REQ-RELAY-013]") {

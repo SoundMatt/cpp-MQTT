@@ -33,7 +33,7 @@ public:
     relay::Metrics metrics() const override = 0;
 
     // fusa:req REQ-MQTT-024
-    std::error_code close_with_drain(std::chrono::milliseconds timeout) override = 0;
+    std::error_code close_with_drain(relay::Context ctx) override = 0;
 
     // dial() creates and returns a new IClient connected to this broker.
     virtual std::shared_ptr<IClient> dial() = 0;

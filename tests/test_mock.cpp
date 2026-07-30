@@ -180,7 +180,7 @@ TEST_CASE("health returns OK when open", "[mock][REQ-MQTT-022]") {
 
 TEST_CASE("health returns Down after close_with_drain", "[mock][REQ-MQTT-022][REQ-MQTT-024]") {
     auto broker = new_broker();
-    CHECK(!broker->close_with_drain(std::chrono::milliseconds(0)));
+    CHECK(!broker->close_with_drain(relay::Context::with_timeout(std::chrono::milliseconds(0))));
     CHECK(broker->health().status == relay::HealthStatus::Down);
 }
 
@@ -267,7 +267,7 @@ TEST_CASE("channel is closed after ISubscription::close()", "[mock][REQ-MQTT-028
 
 TEST_CASE("close_with_drain returns no error", "[mock][REQ-MQTT-024]") {
     auto broker = new_broker();
-    CHECK(!broker->close_with_drain(std::chrono::milliseconds(100)));
+    CHECK(!broker->close_with_drain(relay::Context::with_timeout(std::chrono::milliseconds(100))));
 }
 
 // close_with_drain must actually wait for a backlogged subscriber to be
@@ -292,7 +292,7 @@ TEST_CASE("close_with_drain waits for a slow subscriber to drain", "[mock][REQ-M
         (void)sub_ptr->channel()->try_recv();
     });
 
-    auto drain_err = broker->close_with_drain(std::chrono::milliseconds(500));
+    auto drain_err = broker->close_with_drain(relay::Context::with_timeout(std::chrono::milliseconds(500)));
     drainer.join();
 
     CHECK(!drain_err);
@@ -313,7 +313,7 @@ TEST_CASE("close_with_drain returns ErrTimeout when deadline elapses with backlo
     REQUIRE(sub->channel()->size() == 1u);
 
     auto before = broker->metrics().drop_count;
-    auto drain_err = broker->close_with_drain(std::chrono::milliseconds(0));
+    auto drain_err = broker->close_with_drain(relay::Context::with_timeout(std::chrono::milliseconds(0)));
     CHECK(drain_err == ErrTimeout());
     CHECK(broker->metrics().drop_count >= before + 1u);
     CHECK(broker->health().status == relay::HealthStatus::Down);

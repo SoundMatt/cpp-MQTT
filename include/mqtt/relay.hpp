@@ -185,10 +185,18 @@ inline SubscriberConfig apply_options(const std::vector<SubscriberOption>& opts)
 // (SubscriberConfig/SubscriberOption above) that cpp-MQTT's own
 // protocol-native mqtt::IClient::subscribe() uses.
 //
+// event_id/topic_name follow §18.2's routing-key rules: a SOMEIP
+// Adapt(Service).subscribe() MUST read event_id and return
+// errc::not_connected if it is zero; a DDS Adapt(Participant).subscribe()
+// MUST read topic_name and return errc::not_connected if it is empty; all
+// other protocol adapters (including MQTT's) MUST ignore both fields.
+//
 // fusa:req REQ-RELAY-016
 struct SubscriberOptions {
     std::size_t        channel_depth = 64;
     BackPressurePolicy back_pressure = BackPressurePolicy::DropNewest;
+    uint32_t            event_id{};      // SOMEIP event group; ignored by all other adapters
+    std::string         topic_name;      // DDS topic name; ignored by all other adapters
 };
 
 // ── INode ─────────────────────────────────────────────────────────────────────
@@ -255,11 +263,16 @@ public:
     virtual Metrics metrics() const = 0;
 };
 
+// close_with_drain(ctx) blocks until all messages already accepted by the
+// node have been delivered to every live subscriber, or until ctx is done —
+// whichever comes first (RELAY spec §9.2, §18.2's Drainer shape: MUST take a
+// relay::Context, matching Node::send/Caller::call, not a bare duration).
+//
 // fusa:req REQ-RELAY-028
 class IDrainer {
 public:
     virtual ~IDrainer() = default;
-    virtual std::error_code close_with_drain(std::chrono::milliseconds timeout) = 0;
+    virtual std::error_code close_with_drain(Context ctx) = 0;
 };
 
 } // namespace relay

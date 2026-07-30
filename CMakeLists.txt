@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(cppmqtt
-    VERSION 0.6.0
+    VERSION 0.7.0
     DESCRIPTION "C++ MQTT client library — RELAY-conformant"
     HOMEPAGE_URL "https://github.com/SoundMatt/cpp-MQTT"
     LANGUAGES CXX

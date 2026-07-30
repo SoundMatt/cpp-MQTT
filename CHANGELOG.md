@@ -4,6 +4,16 @@ All notable changes to cpp-MQTT are documented here.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-07-30
+
+### Fixed
+
+- CI's reference `relay` CLI install (`.github/workflows/ci.yml`'s `relay-conform` job) now targets `go install github.com/SoundMatt/RELAY/v2/cmd/relay@v2.0.4` instead of the bare `github.com/SoundMatt/RELAY/cmd/relay@latest`. RELAY's v2.0 MAJOR bump added a `/v2` module-path suffix (Go semantic import versioning; RELAY#70); the old bare path silently kept resolving `@latest` to the last pre-`/v2` tag, `v1.14.0`, meaning CI had been gating conformance against a spec version three releases stale (missing v1.12, v1.13, v1.14's fixes and all of v2.0) and would have resolved to it forever, since no v2.x tag exists under the old path. Pinned to an explicit version rather than `@latest`, matching this repo's existing "pin, don't float" convention (see the `cpp-FuSa@v0.15.0` CI/release pin, v0.5.0).
+- `relay::SubscriberOptions` (`include/mqtt/relay.hpp`) now has the `event_id`/`topic_name` fields RELAY spec v1.13 added to the §18.2 C++ binding (present in Go's `relay.SubscriberConfig` since v1.0, only formalised for C++ in v1.13). MQTT correctly ignores both per §18.2's routing-key rules (SOMEIP/DDS-only), but the struct itself must carry the fields to conform. Found by diffing RELAY's `spec/relay-spec.md` §18.2 across v1.12→v1.13 while auditing this jump for general (non-RCP) conformance requirements, not by `relay conform`/`relay interop` (§17: both are black-box CLI tools and can't see C++ header shape).
+- `relay::IDrainer::close_with_drain` (`include/mqtt/relay.hpp`, `src/mock/broker.hpp`, `src/mock/broker.cpp`) now takes a `relay::Context` instead of a bare `std::chrono::milliseconds` timeout, matching the `Drainer::close_with_drain(Context ctx)` shape RELAY spec v1.13 formalised for the §18.2 C++ binding (mirroring how `INode::send`/`ICaller::call` already take `Context`, per §9.2's `CloseWithDrain(ctx context.Context) error`). `mock::Broker`'s drain loop now checks `ctx.done()` instead of a locally-computed deadline; behavior (bounded wait, `ErrTimeout` + drop-counting on expiry) is unchanged. **Breaking for callers of `Broker::close_with_drain`**: replace a bare duration with `relay::Context::with_timeout(duration)`.
+
+Verified against a locally-built RELAY v2.0.4 `relay` CLI: `relay conform --strict ./build/cpp-mqtt` and `relay interop --strict --protocol MQTT ./build/cpp-mqtt` both PASS. Read RELAY spec CHANGELOG v1.12/v1.13/v1.14/v2.0 in full; v2.0's only breaking change (RCP canonical-type replacement) doesn't touch MQTT, v1.12 (`"c"` as a CLI `language` value) and v1.14 (§13.7.2 RCP/DDS module-name registry) don't apply to this implementation, v1.13's CLI-level bug fixes (golden error-vector embed, `relay interop`/`relay conform` argument handling) don't change any expected cpp-MQTT behavior — the two binding-shape gaps above are the only conformance-relevant fallout, both fixed here.
+
 ## [0.6.0] — 2026-07-30
 
 ### Fixed

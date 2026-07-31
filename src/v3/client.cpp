@@ -30,6 +30,7 @@
    using socket_t = SOCKET;
    static const socket_t kInvalidSocket = INVALID_SOCKET;
 #  define sock_close(s) closesocket(s)
+#  define sock_shutdown(s) shutdown((s), SD_BOTH)
 #  define sock_error()  WSAGetLastError()
 #else
 #  include <netdb.h>
@@ -39,6 +40,7 @@
    using socket_t = int;
    static const socket_t kInvalidSocket = -1;
 #  define sock_close(s) ::close(s)
+#  define sock_shutdown(s) ::shutdown((s), SHUT_RDWR)
 #  define sock_error()  errno
 #endif
 
@@ -279,6 +281,19 @@ private:
                 std::lock_guard<std::mutex> lk(send_mu_);
                 if (fd_ != kInvalidSocket) {
                     sock_write_all(fd_, kDisconnect.data(), kDisconnect.size());
+                    // shutdown() before close(): closing fd_ alone does not
+                    // reliably unblock reader_'s concurrent blocking read()
+                    // on the same fd (POSIX leaves that behavior undefined
+                    // across threads; observed hanging indefinitely on
+                    // Linux specifically, while apparently not on macOS/
+                    // Windows -- exactly the kind of platform difference
+                    // this bug class produces). shutdown(SHUT_RDWR/SD_BOTH)
+                    // is the portable way to force any in-progress or
+                    // future read/recv on this fd in another thread to
+                    // return, which reader_.join() below (called from
+                    // ~V3Client, after do_close()) depends on to ever
+                    // complete.
+                    sock_shutdown(fd_);
                     sock_close(fd_);
                     fd_ = kInvalidSocket;
                 }

@@ -17,8 +17,10 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -28,6 +30,7 @@
    using socket_t = SOCKET;
    static const socket_t kInvalidSocket = INVALID_SOCKET;
 #  define sock_close(s) closesocket(s)
+#  define sock_shutdown(s) shutdown((s), SD_BOTH)
 #  define sock_error()  WSAGetLastError()
 #else
 #  include <netdb.h>
@@ -37,6 +40,7 @@
    using socket_t = int;
    static const socket_t kInvalidSocket = -1;
 #  define sock_close(s) ::close(s)
+#  define sock_shutdown(s) ::shutdown((s), SHUT_RDWR)
 #  define sock_error()  errno
 #endif
 
@@ -87,6 +91,18 @@ public:
         : filter_(std::move(filter))
         , chan_(std::make_shared<Chan<Message>>(depth))
         , client_(client) {}
+
+    // V3Client::subs_ tracks live subscriptions via a raw observer pointer
+    // (fan-out needs to reach every subscription without sharing ownership
+    // of it — the caller holding the shared_ptr<ISubscription> is the sole
+    // owner). Without this destructor, a caller that simply lets that
+    // shared_ptr go out of scope (never calling unsubscribe()/close())
+    // leaves subs_ holding a dangling pointer: the next inbound PUBLISH fan-
+    // out, or client shutdown's per-subscription close_once() sweep, then
+    // dereferences freed memory. Deregistering unconditionally on
+    // destruction — the same call unsubscribe() already makes — closes that
+    // gap regardless of how the caller ends the subscription's lifetime.
+    ~V3Subscription() override;
 
     const std::string& filter() const { return filter_; }
 
@@ -242,6 +258,16 @@ private:
     std::thread                 reader_;
     std::thread                 pinger_;
 
+    // fusa:req REQ-MQTT-037 REQ-MQTT-038 — QoS 2 receive-side handshake state.
+    // MQTT v3.1.1 §4.3.3: a received QoS 2 PUBLISH is held here (keyed by its
+    // packet id) until the matching PUBREL arrives, at which point it is fan-
+    // ed out to subscribers exactly once and a PUBCOMP is sent. Holding the
+    // message (rather than delivering it at PUBREC time) means a broker-side
+    // retransmit of the original PUBLISH before PUBREL is a no-op re-send of
+    // PUBREC, not a duplicate delivery.
+    std::mutex                              qos2_mu_;
+    std::unordered_map<uint16_t, Message>   pending_qos2_;
+
     uint16_t next_id() {
         uint32_t id = pkt_id_.fetch_add(1, std::memory_order_relaxed) + 1;
         if ((id & 0xFFFF) == 0) id = pkt_id_.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -255,6 +281,19 @@ private:
                 std::lock_guard<std::mutex> lk(send_mu_);
                 if (fd_ != kInvalidSocket) {
                     sock_write_all(fd_, kDisconnect.data(), kDisconnect.size());
+                    // shutdown() before close(): closing fd_ alone does not
+                    // reliably unblock reader_'s concurrent blocking read()
+                    // on the same fd (POSIX leaves that behavior undefined
+                    // across threads; observed hanging indefinitely on
+                    // Linux specifically, while apparently not on macOS/
+                    // Windows -- exactly the kind of platform difference
+                    // this bug class produces). shutdown(SHUT_RDWR/SD_BOTH)
+                    // is the portable way to force any in-progress or
+                    // future read/recv on this fd in another thread to
+                    // return, which reader_.join() below (called from
+                    // ~V3Client, after do_close()) depends on to ever
+                    // complete.
+                    sock_shutdown(fd_);
                     sock_close(fd_);
                     fd_ = kInvalidSocket;
                 }
@@ -291,9 +330,14 @@ private:
 
             uint8_t pkt_type = hdr_byte & 0xF0;
             if (pkt_type == (kPktPUBLISH & 0xF0)) {
-                handle_publish(hdr_byte, body);
+                if (!handle_publish(hdr_byte, body)) break;
             } else if (pkt_type == (kPktPUBACK & 0xF0)) {
                 // QoS 1 ACK received
+            } else if (pkt_type == (kPktPUBREL & 0xF0)) {
+                // fusa:req REQ-MQTT-037 REQ-MQTT-038 — QoS 2 receive-side
+                // handshake step 2 (§4.3.3): deliver the held message and
+                // reply PUBCOMP.
+                handle_pubrel(body);
             } else if (pkt_type == (kPktSUBACK & 0xF0)) {
                 // SUBACK received
             } else if (pkt_type == (kPktPINGRESP & 0xF0)) {
@@ -309,34 +353,43 @@ private:
     }
 
     // fusa:req REQ-MQTT-037 REQ-MQTT-038
-    void handle_publish(uint8_t hdr, const std::vector<uint8_t>& body) {
-        QoS  qos    = static_cast<QoS>((hdr >> 1) & 0x03);
+    // Returns false when the packet was malformed in a way that requires the
+    // Network Connection to be closed per MQTT-3.3.1-4 (caller must stop the
+    // read loop in that case); returns true otherwise, including for other
+    // malformed-but-droppable cases where only this one PUBLISH is skipped.
+    bool handle_publish(uint8_t hdr, const std::vector<uint8_t>& body) {
+        // MQTT v3.1.1 §3.3.1.2 QoS: "A PUBLISH Packet MUST NOT have both QoS
+        // bits set to 1. If a Server or Client receives a PUBLISH Packet
+        // which has both QoS bits set to 1 it MUST close the Network
+        // Connection [MQTT-3.3.1-4]." Reject before casting into the QoS
+        // enum so an out-of-range value is never silently treated as QoS 0.
+        uint8_t qos_bits = (hdr >> 1) & 0x03;
+        if (qos_bits == 0x03) {
+            do_close();
+            return false;
+        }
+        QoS  qos    = static_cast<QoS>(qos_bits);
         bool retain = (hdr & 0x01) != 0;
 
-        if (body.size() < 2) return;
+        if (body.size() < 2) return true;
         std::size_t offset    = 0;
         uint16_t    topic_len = (static_cast<uint16_t>(body[0]) << 8) |
                                  static_cast<uint16_t>(body[1]);
         offset += 2;
-        if (body.size() < offset + topic_len) return;
+        if (body.size() < offset + topic_len) return true;
         std::string topic(reinterpret_cast<const char*>(body.data() + offset),
                           topic_len);
         offset += topic_len;
 
         uint16_t packet_id = 0;
         if (qos == QoS::AtLeastOnce || qos == QoS::ExactlyOnce) {
-            if (body.size() < offset + 2) return;
+            if (body.size() < offset + 2) return true;
             packet_id = (static_cast<uint16_t>(body[offset]) << 8) |
                          static_cast<uint16_t>(body[offset + 1]);
             offset += 2;
-            if (qos == QoS::AtLeastOnce) {
-                // fusa:req REQ-MQTT-038
-                auto ack = build_puback(packet_id);
-                sock_send(ack);
-            }
         }
 
-        if (offset > body.size()) return;
+        if (offset > body.size()) return true;
         std::vector<uint8_t> payload(body.begin() + static_cast<ptrdiff_t>(offset),
                                       body.end());
 
@@ -347,7 +400,58 @@ private:
         msg.retained  = retain;
         msg.packet_id = packet_id;
 
-        // fusa:req REQ-MQTT-037 — fan out to matching subscriptions
+        if (qos == QoS::AtLeastOnce) {
+            // fusa:req REQ-MQTT-038
+            fan_out(topic, msg);
+            sock_send(build_puback(packet_id));
+        } else if (qos == QoS::ExactlyOnce) {
+            // MQTT v3.1.1 §4.3.3 QoS 2: hold the message until the matching
+            // PUBREL arrives (see handle_pubrel) rather than delivering it
+            // here — a broker retransmit of this same PUBLISH before PUBREL
+            // (DUP=1, same packet id) must not cause a duplicate delivery.
+            // Re-inserting under the same packet_id key is idempotent, so a
+            // retransmit is handled correctly even if it is not itself
+            // identical to the first copy.
+            {
+                std::lock_guard<std::mutex> lk(qos2_mu_);
+                pending_qos2_[packet_id] = msg;
+            }
+            // fusa:req REQ-MQTT-037 REQ-MQTT-038
+            sock_send(build_pubrec(packet_id));
+        } else {
+            fan_out(topic, msg);
+        }
+        return true;
+    }
+
+    // fusa:req REQ-MQTT-037 REQ-MQTT-038
+    // Completes the QoS 2 receive handshake: MQTT v3.1.1 §4.3.3 step 2 —
+    // on receiving PUBREL for a packet id this client PUBREC'd, deliver the
+    // held message exactly once and reply PUBCOMP. A PUBREL for an unknown
+    // (already-completed or never-seen) packet id still gets a PUBCOMP —
+    // §4.3.3 requires the receiver to respond even to a retransmitted
+    // PUBREL so the sender's own handshake can complete.
+    void handle_pubrel(const std::vector<uint8_t>& body) {
+        if (body.size() < 2) return;
+        uint16_t packet_id = (static_cast<uint16_t>(body[0]) << 8) |
+                              static_cast<uint16_t>(body[1]);
+
+        std::optional<Message> msg;
+        {
+            std::lock_guard<std::mutex> lk(qos2_mu_);
+            auto it = pending_qos2_.find(packet_id);
+            if (it != pending_qos2_.end()) {
+                msg = std::move(it->second);
+                pending_qos2_.erase(it);
+            }
+        }
+        if (msg) fan_out(msg->topic, *msg);
+
+        sock_send(build_pubcomp(packet_id));
+    }
+
+    // fusa:req REQ-MQTT-037 — fan out to matching subscriptions.
+    void fan_out(const std::string& topic, const Message& msg) {
         std::lock_guard<std::mutex> lk(subs_mu_);
         for (auto& kv : subs_) {
             if (match_topic(kv.first, topic)) {
@@ -367,7 +471,17 @@ private:
     }
 };
 
-// ── V3Subscription::unsubscribe ───────────────────────────────────────────────
+// ── V3Subscription::~V3Subscription / unsubscribe ─────────────────────────────
+
+// Deregisters from V3Client::subs_ unconditionally (idempotent — a prior
+// explicit unsubscribe()/close() call has already done this, so this is a
+// no-op erase-of-nothing in that case). See the declaration's comment for
+// the dangling-pointer bug this closes.
+V3Subscription::~V3Subscription() {
+    if (client_) {
+        client_->remove_sub(this);
+    }
+}
 
 std::error_code V3Subscription::unsubscribe() {
     if (client_) {

@@ -20,7 +20,7 @@ Focused on:
 | v0.6 | MQTT v5.0 client (`src/v5/`) — user properties, response topic, correlation data |
 | v0.7 | TLS / mTLS transport (OpenSSL + platform TLS backends) |
 | v0.8 | WebSocket transport (`src/v3/websocket.cpp`) |
-| v0.9 | QoS 2 (ExactlyOnce) in v3 and v5 clients |
+| v0.9 | QoS 2 (ExactlyOnce) in v3 and v5 clients — v3 **receive-side** handshake (PUBREC → PUBREL → PUBCOMP, MQTT v3.1.1 §4.3.3) done in 0.8.0 ✅; v3 publish-side retry/resend state machine and the v5 client both still open |
 | v0.10 | Retained message support in mock broker (retained flag in IClient::publish) |
 | v0.11 | Will message support (LWT) in v3 client |
 | v0.12 | COVESA VISSR bridge — map VSS dot-paths to MQTT slash-paths |
